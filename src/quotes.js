@@ -95,6 +95,40 @@ function containsQuote(haystack, quote) {
   return { found: true, reason: null };
 }
 
+// A 200 does not mean the page arrived. Consent walls, CDN challenges and bot
+// blocks all return 200 with a body that is not the article -- and treating
+// those as authoritative turns "I could not read this" into "the model made it
+// up". That is the cry-wolf failure this checker must not have.
+const BLOCK_SIGNATURES = [
+  "enable cookies",
+  "access denied",
+  "you have been blocked",
+  "are you a robot",
+  "captcha",
+  "verify you are human",
+  "checking your browser",
+  "subscribe to continue",
+  "on this server. reference #",
+  "request blocked",
+  "unusual traffic",
+];
+
+// Real articles carrying a quotable sentence are not this short once stripped.
+const MIN_ARTICLE_CHARS = 1500;
+
+function blockedReason(text) {
+  // Scan the whole body, not a prefix: a CDN challenge often keeps the real
+  // <title> at the top and puts the block notice far below, which slipped past
+  // a 4000-char window and got reported as a fabricated quote.
+  for (const sig of BLOCK_SIGNATURES) {
+    if (text.includes(sig)) return `page returned 200 but looks like a block or consent wall ("${sig}")`;
+  }
+  if (text.length < MIN_ARTICLE_CHARS) {
+    return `page returned 200 but only ${text.length} chars of text — likely a wall or JS-rendered`;
+  }
+  return null;
+}
+
 async function fetchText(url, timeoutMs) {
   const response = await fetch(url, {
     headers: { "user-agent": USER_AGENT, accept: "text/html,*/*" },
@@ -139,10 +173,16 @@ export async function verifyQuotes(claims, { timeoutMs = 20000, concurrency = 4 
         return { ...claim, status: "unreachable", detail: page.error };
       }
       const { found, reason } = containsQuote(page.text, claim.quote);
+      if (found) return { ...claim, status: "verified", detail: null };
+
+      // Before calling a quote absent, make sure we actually read the article.
+      const blocked = blockedReason(page.text);
+      if (blocked) return { ...claim, status: "unreachable", detail: blocked };
+
       return {
         ...claim,
-        status: found ? "verified" : "not_found",
-        detail: reason ?? (found ? null : "quote text absent from fetched page"),
+        status: "not_found",
+        detail: reason ?? "quote text absent from fetched page",
       };
     });
     results.push(...(await Promise.all(batch)));
