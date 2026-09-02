@@ -3,6 +3,7 @@ import { BudgetExceededError, getCeilingUsd } from "../budget.js";
 import {
   ESTIMATED_SUBAGENT_COST_USD,
   LEAD_RESERVE_USD,
+  MAX_LISTED_BAD_QUOTES,
   MAX_SUBAGENTS,
   VERIFY_QUOTES_IN_FANOUT,
 } from "../config.js";
@@ -52,7 +53,24 @@ async function checkQuotes(findings) {
   const claims = extractQuotedClaims(findings);
   if (claims.length === 0) return null;
   try {
-    return summarize(await verifyQuotes(claims));
+    const results = await verifyQuotes(claims);
+    return {
+      ...summarize(results),
+      // summarize() counts and discards. A count is not actionable: told "3 of 14
+      // quotes were not found" without being told WHICH, the lead can only
+      // caveat the whole facet or ignore the warning. Both happened in run 2.
+      //
+      // Only not_found travels. "unreachable" means a paywall or bot filter beat
+      // the checker -- inconclusive, and asking the lead to drop a claim on that
+      // basis would discard good research.
+      // Distinct key: summarize() already defines `notFound` as a COUNT, and
+      // shadowing it with an array turns every `notFound > 0` guard into a
+      // silent false (an array coerces to NaN in a numeric comparison).
+      notFoundClaims: results.filter((r) => r.status === "not_found").map((r) => ({
+        quote: r.quote,
+        url: r.url,
+      })),
+    };
   } catch {
     // Verification is a bonus, never a reason to lose research.
     return null;
@@ -146,9 +164,19 @@ export function formatFanout({ settled }) {
       );
     }
     if (s.quotes?.notFound > 0) {
+      const listed = (s.quotes.notFoundClaims ?? []).slice(0, MAX_LISTED_BAD_QUOTES);
+      const clip = (q) => (q.length > 140 ? `${q.slice(0, 140)}…` : q);
       notes.push(
-        `QUOTE CHECK: ${s.quotes.notFound} of ${s.quotes.total} quotes were NOT found on the ` +
-          `page they cite. Treat those as unsupported and do not repeat them.`,
+        [
+          `QUOTE CHECK: ${s.quotes.notFound} of ${s.quotes.total} quotes were NOT found on the ` +
+            `page they cite. Do not repeat these, and drop any claim resting on them:`,
+          ...listed.map((c) => `    · "${clip(c.quote)}" — ${c.url}`),
+          s.quotes.notFound > listed.length
+            ? `    (${s.quotes.notFound - listed.length} further unlocatable quotes not listed)`
+            : null,
+        ]
+          .filter(Boolean)
+          .join("\n> "),
       );
     }
     if (s.quotes && s.quotes.notFound === 0 && s.quotes.verified > 0) {

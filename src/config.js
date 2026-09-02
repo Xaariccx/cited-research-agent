@@ -113,14 +113,19 @@ export const VERIFY_QUOTES_IN_FANOUT = process.env.RA_SKIP_QUOTE_CHECK !== "1";
 // floor((ceiling - spent - LEAD_RESERVE_USD) / ESTIMATED_SUBAGENT_COST_USD), so
 // a ceiling that merely covers four facets in total still dispatches three:
 //
-//   $2.75 -> floor((2.75 - ~0.10 - 0.40) / 0.67) = 3   <- silently drops one
-//   $3.50 -> floor((3.50 - ~0.10 - 0.40) / 0.67) = 4
+// The trap is that pre-dispatch spend is NOT small. The lead's decompose turn --
+// Opus 5 at xhigh, plus the cache write of its system prompt -- accounted for
+// ~92% of all lead spend in run 2 ($0.4574 total across 3 iterations, and the
+// fan-out was already gated by then). Sizing this from the lead's *total* cost
+// therefore under-provisions by roughly 4x:
 //
-// Expected spend at the current 4-search/3-fetch tool budget is ~$0.67/facet plus
-// ~$0.31 for the lead, so a 4-facet run lands near $3.00 and the ceiling is
-// headroom rather than a target. Raise ESTIMATED_SUBAGENT_COST_USD and this
-// together whenever the tool budget changes.
-export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 3.5);
+//   $3.50 -> admits 4 only if pre-dispatch spend <= $0.42   <- run 2 missed by cents
+//   $4.00 -> admits 4 only if pre-dispatch spend <= $0.92
+//
+// Measured run 2: $2.13 for 3 facets. Four should land near $2.80, so $4.00 is
+// margin rather than a target. Re-derive both this and
+// ESTIMATED_SUBAGENT_COST_USD whenever the tool budget or lead effort changes.
+export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 4.0);
 
 // Held back from the fan-out so the lead can always afford to synthesize.
 //
@@ -136,10 +141,22 @@ export const LEAD_RESERVE_USD = envFloat("RA_LEAD_RESERVE_USD", 0.4);
 // passes it before any has spent a cent. That is exactly how a run reached
 // $3.09 against a $3.00 ceiling with a $0.40 reserve that never engaged.
 //
-// Measured, not guessed: $0.90/facet at 8 searches + 6 fetches, $0.67 at 4 + 3.
-// Revise this when the tool budget changes -- an estimate that drifts low
-// re-creates the overshoot it exists to prevent.
-export const ESTIMATED_SUBAGENT_COST_USD = envFloat("RA_SUBAGENT_COST_USD", 0.85);
+// Measured, not guessed. At the current 4-search/3-fetch budget:
+//   run 2 (3 facets, all hit the search cap) .... $1.4299 / 3 = $0.48/facet
+//   earlier measurement, same tool budget ....... $0.67/facet
+//   old 8-search/6-fetch budget ................. $0.90/facet
+//
+// 0.70 sits above the worst observation at this tool budget with margin. It had
+// drifted to 0.85 while the comment still claimed 0.67 -- and an estimate that
+// drifts HIGH is not free: it is what silently dropped the fourth facet in run 2,
+// so the value and the measurements behind it have to move together. Drifting
+// low is the other failure and re-creates the overshoot this exists to prevent.
+export const ESTIMATED_SUBAGENT_COST_USD = envFloat("RA_SUBAGENT_COST_USD", 0.7);
+
+// How many unlocatable quotes to name for the lead per facet. A count alone is
+// not actionable -- told "3 of 14 were not found" without being told which, the
+// lead can only caveat the whole facet, which is what happened in run 2.
+export const MAX_LISTED_BAD_QUOTES = envInt("RA_MAX_LISTED_BAD_QUOTES", 6);
 // Soft, lead-only. Tells the model its ceiling so it wraps up gracefully instead
 // of being cut off mid-synthesis. Minimum 20,000; requires streaming.
 export const LEAD_TASK_BUDGET_TOKENS = 120000;
