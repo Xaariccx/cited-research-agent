@@ -10,10 +10,16 @@ import { estimateCostUsd } from "./usage.js";
 // notices. Treat the ceiling as "stop starting new work past this point", not as
 // a guarantee of the maximum possible spend.
 
+// A ceiling of $0.0001 formatted at 2dp reads "of $0.00", which makes an abort
+// message look like a bug. Show enough precision for the value actually set.
+function money(usd) {
+  return usd < 0.01 ? usd.toFixed(4) : usd.toFixed(2);
+}
+
 export class BudgetExceededError extends Error {
   constructor(spentUsd, ceilingUsd, context) {
     super(
-      `Budget ceiling reached: ~$${spentUsd.toFixed(4)} spent of $${ceilingUsd.toFixed(2)}` +
+      `Budget ceiling reached: ~$${spentUsd.toFixed(4)} spent of $${money(ceilingUsd)}` +
         (context ? ` (stopped before: ${context})` : ""),
     );
     this.name = "BudgetExceededError";

@@ -11,6 +11,7 @@ import {
   WEB_FETCH_TOOL_TYPE,
   WEB_SEARCH_TOOL_TYPE,
 } from "./config.js";
+import { assertUnderBudget } from "./budget.js";
 import { SUBAGENT_SYSTEM } from "./prompts.js";
 import { indexMessage, newSourceIndex, unverifiedCitations } from "./sources.js";
 import { collectUsage } from "./usage.js";
@@ -81,6 +82,11 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
   if (!task || typeof task !== "string") {
     throw new TypeError("runSubagent requires a non-empty `task` string");
   }
+
+  // Checked BEFORE the request, so the ceiling stops new work rather than
+  // interrupting work already paid for. Throws BudgetExceededError, which the
+  // fan-out catches so partial findings still reach the lead.
+  assertUnderBudget(`subagent: ${focus}`);
 
   const started = Date.now();
   const index = newSourceIndex();

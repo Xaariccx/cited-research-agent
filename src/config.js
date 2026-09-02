@@ -4,6 +4,13 @@
 // A few caps accept an env override so experiments (and failure-path tests) do
 // not require editing this file. Env wins when set to a valid positive number.
 // Requires src/env.js to have been imported first -- it loads .env.
+function envFloat(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 function envInt(name, fallback) {
   const raw = process.env[name];
   if (raw === undefined || raw === "") return fallback;
@@ -62,7 +69,7 @@ export const MAX_FINDINGS_CHARS = 6000;
 // Hard client-side ceiling, checked before dispatching a subagent and between
 // lead iterations. This is the layer that actually stops spending -- the lead's
 // task_budget is only a suggestion the model can see. Override with --budget.
-export const BUDGET_CEILING_USD = 2.0;
+export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 2.0);
 // Soft, lead-only. Tells the model its ceiling so it wraps up gracefully instead
 // of being cut off mid-synthesis. Minimum 20,000; requires streaming.
 export const LEAD_TASK_BUDGET_TOKENS = 120000;
