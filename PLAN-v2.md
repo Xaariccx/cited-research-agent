@@ -119,60 +119,26 @@ deliberately the first real phase: `pause_turn` and citation fidelity are the tw
 that are invisible from the outside, and they are far cheaper to find against one subagent
 than through a lead that has already spent money delegating.
 
-### The `pause_turn` fix
+### The `pause_turn` fix — SUPERSEDED BY MEASUREMENT
 
-Server-side tools pause after ~10 internal iterations. The tool runner only continues after a
-*client* tool returns a result, so a paused turn ends the loop and is returned as the final
-message — no error, no warning, just a truncated answer. The fix is to detect it and push the
-paused assistant turn back onto the runner, which resumes it:
+**This section's premise was wrong for the installed SDK.** It described
+@anthropic-ai/sdk 0.110.0. At 0.123.0 the runner already handles it:
 
 ```js
-// src/resume.js
-export function resumeIfPaused(runner, message) {
-  if (message.stop_reason === "pause_turn") {
-    runner.pushMessages({ role: "assistant", content: message.content });
-    return true;
-  }
-  return false;
-}
+case 'pause_turn':
+case 'compaction':
+    return 'resume';   // pushes the assistant message, then continues
 ```
 
-```js
-// src/subagent.js — non-streaming, so each iteration yields a message directly
-const runner = client.beta.messages.toolRunner({
-  model: SUBAGENT_MODEL, max_tokens: 16000,
-  system: [{ type: "text", text: SUBAGENT_SYSTEM, cache_control: { type: "ephemeral" } }],
-  thinking: { type: "adaptive" },
-  output_config: { effort: "medium" },
-  tools: [
-    { type: "web_search_20260209", name: "web_search", max_uses: MAX_SEARCHES },
-    { type: "web_fetch_20260209",  name: "web_fetch"  },
-  ],
-  max_iterations: MAX_SUBAGENT_ITERATIONS,   // pause/resume consumes a tick — budget for it
-  messages: [{ role: "user", content: task }],
-});
+The runner pushes the paused assistant message itself before resuming, so the
+planned `resume.js` helper would have pushed it a *second* time and corrupted the
+conversation. `src/subagent.js` therefore counts resumes for observability and
+never acts on them. There is no `resume.js`.
 
-let last;
-for await (const message of runner) {
-  last = message;
-  resumeIfPaused(runner, message);
-  recordUsage(message.usage, SUBAGENT_MODEL);   // wired in Phase 2
-}
-if (last?.stop_reason === "pause_turn") {
-  // hit max_iterations while still paused — findings are incomplete, flag them
-}
-```
-
-Each pause–resume consumes a `max_iterations` tick, so a capped run can still end paused.
-Check the final `stop_reason` after the loop and mark those findings as incomplete rather than
-passing them to the lead as if they were finished.
-
-Two more traps in the same loop:
-- **Do not also declare `code_execution`.** The `_20260209` web tools have dynamic filtering
-  built in (code execution runs underneath); a second execution environment confuses the model.
-- **Server-tool errors arrive as HTTP 200.** A `web_search_tool_result` block's `content` is an
-  *array* on success and an *object* on failure (e.g. `{error_code: "max_uses_exceeded"}`).
-  Branch on that — never index `content[0]` unconditionally.
+The runner still earns its place: it is what handles `pause_turn` at all. Note
+that with only server-side tools declared there is no client tool to execute, so
+the entire research loop runs server-side inside a single API call — both Phase 1
+smoke runs reported `iterations: 1`.
 
 ### The citation constraint
 
@@ -220,6 +186,10 @@ Infrastructure the fan-out needs. Still no lead agent.
 
 ### Budget ceiling — two layers
 
+**Measured cost (Phase 1, one subagent):** ~$0.22 at 5 web fetches / 75s, and
+~$0.43 at 10 fetches / 287s. Fetches dominate. Settled config is 4 subagents x 6
+fetches, which keeps a full run inside the $2.00 ceiling with room for the lead.
+
 **Hard client-side ceiling (`src/budget.js`)** — the one that actually stops spending. A
 module-level accumulator records `usage` after every API call, prices it per model, and throws
 `BudgetExceeded` once the run passes `BUDGET_CEILING_USD` (suggest **$2.00** default, CLI
@@ -245,32 +215,14 @@ model can see*, not an enforced cap — it complements the hard ceiling, it does
 Verify the beta flag is accepted on the `toolRunner` path; if not, drop it and rely on the
 hard ceiling alone.
 
-### Prompt-cache pre-warm (`src/warm.js`)
+### Prompt-cache pre-warm — DROPPED
 
-A cache entry only becomes readable once the first response begins streaming, so N subagents
-fired simultaneously **all miss and all pay full price**. The fix is to write the cache once
-before the fan-out, with a zero-output request at startup:
-
-```js
-await client.messages.create({
-  model: SUBAGENT_MODEL,            // caches are model-scoped — must match the subagents
-  max_tokens: 0,
-  system: [{ type: "text", text: SUBAGENT_SYSTEM, cache_control: { type: "ephemeral" } }],
-  messages: [{ role: "user", content: "warmup" }],
-});
-```
-
-The API runs prefill, writes the cache, and returns immediately with `content: []` and zero
-output tokens billed. Constraints: `max_tokens: 0` is rejected alongside `stream: true`,
-enabled thinking, `output_config.format`, or a forced `tool_choice` — so the warm call omits
-all of those. Put `cache_control` on the system block, not top-level auto-caching, or the
-entry keys to the placeholder message.
-
-Two conditions, both worth checking before keeping this:
-- **Sonnet 5's minimum cacheable prefix is 1024 tokens**, not Opus 5's 512. If
-  `SUBAGENT_SYSTEM` is shorter, nothing caches and the warm call is pure waste — either grow
-  the prompt or drop `warm.js`.
-- 5-minute default TTL is fine, since the fan-out fires seconds later. No re-warm loop.
+Measured in Phase 1: the subagent system prompt is **801 tokens, below Sonnet 5's
+1024-token minimum cacheable prefix**, so the breakpoint cannot cache at all. It
+is also a rounding error next to the 199k–487k tokens of fetched page content per
+subagent — and the server already caches that automatically during its tool loop
+(one run showed 440k cache-read tokens with no help from us). `src/warm.js` is not
+built. Revisit only if the prompt grows past 1024 tokens.
 
 ### Concurrency cap and 429 handling (`src/limits.js`)
 

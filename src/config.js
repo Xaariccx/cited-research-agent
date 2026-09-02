@@ -33,7 +33,12 @@ export const MAX_RESUMES = 3;
 
 // ── Fan-out ──────────────────────────────────────────────────────────────────
 // Doubles as the concurrency cap: excess tasks queue rather than being dropped.
-export const MAX_SUBAGENTS = 5;
+//
+// Measured in Phase 1: one subagent costs ~$0.22 at 5 fetches and ~$0.43 at 10.
+// Fetches are the dominant lever -- each pulls a full page into a context the
+// server re-reads on every internal iteration. 4 subagents x 6 fetches keeps a
+// full run inside the $2 ceiling with room for the lead's synthesis.
+export const MAX_SUBAGENTS = 4;
 // Jittered delay between dispatches. Firing N identical requests simultaneously
 // invites a synchronized 429 burst, and retrying a burst just re-collides.
 export const DISPATCH_STAGGER_MS = 150;
@@ -60,8 +65,10 @@ export const WEB_SEARCH_TOOL_TYPE = "web_search_20260209";
 export const WEB_FETCH_TOOL_TYPE = "web_fetch_20260209";
 export const MAX_SEARCHES = 8;
 // web_fetch can only retrieve URLs already present in the conversation, so it is
-// inert before the first search.
-export const MAX_FETCHES = 10;
+// inert before the first search. This is the single largest cost driver in the
+// project -- raising it from 5 to 10 doubled per-subagent cost and quadrupled
+// wall time in Phase 1 testing. Change it with measurements, not intuition.
+export const MAX_FETCHES = 6;
 
 // ── Client ───────────────────────────────────────────────────────────────────
 // The TypeScript/JS SDK takes `timeout` in MILLISECONDS (the Python SDK takes
