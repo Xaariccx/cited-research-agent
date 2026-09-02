@@ -1,9 +1,15 @@
 import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
-import { BudgetExceededError } from "../budget.js";
-import { MAX_SUBAGENTS, VERIFY_QUOTES_IN_FANOUT } from "../config.js";
+import { BudgetExceededError, getCeilingUsd } from "../budget.js";
+import {
+  ESTIMATED_SUBAGENT_COST_USD,
+  LEAD_RESERVE_USD,
+  MAX_SUBAGENTS,
+  VERIFY_QUOTES_IN_FANOUT,
+} from "../config.js";
 import { createLimiter } from "../limits.js";
 import { extractQuotedClaims, summarize, verifyQuotes } from "../quotes.js";
 import { runSubagent } from "../subagent.js";
+import { estimateCostUsd } from "../usage.js";
 
 // The fan-out. One tool call, N parallel subagents, one string back.
 //
@@ -14,6 +20,28 @@ import { runSubagent } from "../subagent.js";
 // The lead sees ONLY what this function returns. That is the whole compression
 // mechanism -- raw search results and page content stay inside each subagent's
 // own context window and never reach the lead.
+
+/**
+ * How many facets this run can still afford.
+ *
+ * Admission control, not a spend check. Subagents run concurrently, so by the
+ * time any of them has spent anything they have all already passed a
+ * spend-based gate -- which is why the reserve failed to protect synthesis on
+ * an earlier run. Deciding the count up front, from an estimated per-subagent
+ * cost, is the only check that can bind.
+ *
+ * Always admits at least one: a run that researches nothing produces nothing,
+ * and the ceiling still stops it afterwards.
+ */
+export function affordableFacets(
+  requested,
+  { spentUsd, ceilingUsd, reserveUsd = LEAD_RESERVE_USD, perSubagentUsd = ESTIMATED_SUBAGENT_COST_USD } = {},
+) {
+  const available = ceilingUsd - reserveUsd - spentUsd;
+  if (!Number.isFinite(perSubagentUsd) || perSubagentUsd <= 0) return requested;
+  const affordable = Math.floor(available / perSubagentUsd);
+  return Math.max(1, Math.min(requested, affordable));
+}
 
 function label(index, focus) {
   return `Subagent ${index + 1} — ${focus}`;
@@ -37,12 +65,29 @@ async function checkQuotes(findings) {
  * lead is told exactly which facets are missing.
  */
 export async function runResearchFanout(
-  tasks,
+  allTasks,
   // `runner` is injectable so the fan-out's failure isolation and concurrency can
   // be tested offline against a fake, with no API spend.
   { limiter = createLimiter(), runner = runSubagent, verify = VERIFY_QUOTES_IN_FANOUT } = {},
 ) {
   const started = Date.now();
+
+  // Decide affordability BEFORE dispatch -- see affordableFacets().
+  const limit = affordableFacets(allTasks.length, {
+    spentUsd: estimateCostUsd(),
+    ceilingUsd: getCeilingUsd(),
+  });
+  const tasks = allTasks.slice(0, limit);
+  const dropped = allTasks.slice(limit).map((entry, i) => ({
+    ok: false,
+    index: limit + i,
+    focus: entry.focus?.trim() || entry.task,
+    budgetStopped: true,
+    error: `not dispatched — the remaining budget affords ${limit} of ${allTasks.length} facets`,
+  }));
+  for (const d of dropped) {
+    console.error(`[fanout] SKIPPED ${label(d.index, d.focus)}: ${d.error}`);
+  }
 
   const settled = await Promise.all(
     tasks.map((entry, i) =>
@@ -73,7 +118,7 @@ export async function runResearchFanout(
     ),
   );
 
-  return { settled, elapsedMs: Date.now() - started, limiter };
+  return { settled: [...settled, ...dropped], elapsedMs: Date.now() - started, limiter };
 }
 
 /** Render the fan-out for the lead. This text is the lead's entire research input. */

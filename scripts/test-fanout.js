@@ -114,3 +114,31 @@ const tasks = [
 
 console.log(failed === 0 ? "\nall fan-out tests passed" : `\n${failed} failed`);
 process.exitCode = failed === 0 ? 0 : 1;
+
+// --- admission control: how many facets the budget affords ---
+{
+  const { affordableFacets } = await import("../src/tools/research.js");
+  const opts = (spent, ceiling) => ({
+    spentUsd: spent,
+    ceilingUsd: ceiling,
+    reserveUsd: 0.4,
+    perSubagentUsd: 0.67,
+  });
+
+  check("a fresh $3 budget affords 3 of 4 facets", affordableFacets(4, opts(0, 3)) === 3);
+  check("a fresh $2 budget affords 2", affordableFacets(4, opts(0, 2)) === 2);
+  check("never admits more than requested", affordableFacets(2, opts(0, 10)) === 2);
+  check("prior spend reduces the count", affordableFacets(4, opts(1.5, 3)) === 1);
+
+  // The reserve must be excluded from what is spendable, or synthesis starves --
+  // this is the bug admission control exists to fix.
+  const withReserve = affordableFacets(4, opts(0, 3));
+  const withoutReserve = affordableFacets(4, { ...opts(0, 3), reserveUsd: 0 });
+  check("the reserve is withheld from the fan-out", withReserve < withoutReserve,
+    `${withReserve} vs ${withoutReserve}`);
+
+  // Researching nothing produces nothing; the ceiling still stops the run after.
+  check("always admits at least one facet", affordableFacets(4, opts(99, 3)) === 1);
+  check("a nonsensical estimate does not block the run",
+    affordableFacets(4, { ...opts(0, 3), perSubagentUsd: 0 }) === 4);
+}

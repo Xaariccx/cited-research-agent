@@ -98,7 +98,11 @@ export const VERIFY_QUOTES_IN_FANOUT = process.env.RA_SKIP_QUOTE_CHECK !== "1";
 // Hard client-side ceiling, checked before dispatching a subagent and between
 // lead iterations. This is the layer that actually stops spending -- the lead's
 // task_budget is only a suggestion the model can see. Override with --budget.
-export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 2.0);
+// Measured in the first full Phase 5 run: 3 completed facets + lead synthesis
+// came to $1.66 ($0.37/facet of subagent tokens, $0.08/facet of search requests,
+// $0.31 for the lead). A fourth facet does not fit under $2.00, and the facet
+// that fell off was the one the lead itself called central to the question.
+export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 2.75);
 
 // Held back from the fan-out so the lead can always afford to synthesize.
 //
@@ -107,6 +111,17 @@ export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 2.0);
 // was bought and paid for, then thrown away for want of the synthesis step.
 // A run that gathers findings and writes nothing has wasted all of it.
 export const LEAD_RESERVE_USD = envFloat("RA_LEAD_RESERVE_USD", 0.4);
+
+// What one subagent is expected to cost. Used for ADMISSION CONTROL: how many
+// facets we can afford must be decided before dispatch, because subagents run
+// concurrently and a pre-dispatch spend check is useless when every one of them
+// passes it before any has spent a cent. That is exactly how a run reached
+// $3.09 against a $3.00 ceiling with a $0.40 reserve that never engaged.
+//
+// Measured, not guessed: $0.90/facet at 8 searches + 6 fetches, $0.67 at 4 + 3.
+// Revise this when the tool budget changes -- an estimate that drifts low
+// re-creates the overshoot it exists to prevent.
+export const ESTIMATED_SUBAGENT_COST_USD = envFloat("RA_SUBAGENT_COST_USD", 0.67);
 // Soft, lead-only. Tells the model its ceiling so it wraps up gracefully instead
 // of being cut off mid-synthesis. Minimum 20,000; requires streaming.
 export const LEAD_TASK_BUDGET_TOKENS = 120000;
