@@ -10,6 +10,17 @@ import { LEAD_MODEL, MAX_SUBAGENTS, SUBAGENT_MODEL } from "./src/config.js";
 import { runLead } from "./src/lead.js";
 import { estimateCostUsd, formatUsage } from "./src/usage.js";
 
+// toolErrors are {tool, code} objects; joining them yielded "[object Object]",
+// which hid the very thing the field exists to surface.
+function summarizeToolErrors(errors) {
+  const counts = new Map();
+  for (const e of errors) {
+    const key = `${e.tool}:${e.code}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts].map(([key, n]) => (n > 1 ? `${key} x${n}` : key)).join(", ");
+}
+
 const argv = process.argv.slice(2);
 const parts = [];
 for (let i = 0; i < argv.length; i += 1) {
@@ -60,7 +71,9 @@ fan-out${tag}  ${(run.elapsedMs / 1000).toFixed(1)}s | ${JSON.stringify(run.limi
       f.incomplete ? "INCOMPLETE" : null,
       f.truncated ? "TRUNCATED" : null,
       f.wellFormed === false ? "UNSTRUCTURED" : null,
-      f.toolErrors?.length ? `TOOL-ERR(${f.toolErrors.join(",")})` : null,
+      f.toolErrors?.length
+        ? `TOOL-ERR(${summarizeToolErrors(f.toolErrors)})`
+        : null,
     ].filter(Boolean);
 
     const detail = f.ok

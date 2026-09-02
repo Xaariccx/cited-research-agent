@@ -152,3 +152,34 @@ ck(
   "unparsable output still gets capped",
   capFindings({ findings: "", evidence: "", sources: "" }, "R".repeat(500), 100).text.length <= 120,
 );
+
+// --- source reconstruction: the lead must get URLs even when the model is cut off ---
+const RETRIEVED = ["https://a.example/1", "https://b.example/2", "https://c.example/3"];
+
+{
+  const kept = reconstructSources("https://own.example/x", RETRIEVED);
+  ck("the model's own SOURCES list wins", kept.sources === "https://own.example/x");
+  ck("and is not marked reconstructed", kept.reconstructed === false);
+}
+{
+  const built = reconstructSources("", RETRIEVED);
+  ck("missing SOURCES is rebuilt from retrieved URLs", built.reconstructed === true);
+  ck("every retrieved URL is present", RETRIEVED.every((u) => built.sources.includes(u)));
+  ck("the rebuild is labelled for the lead", built.sources.includes("Reconstructed by the harness"));
+  ck("and warns the URLs are unmatched", built.sources.includes("NOT matched"));
+}
+{
+  const whitespaceOnly = reconstructSources("   \n  ", RETRIEVED);
+  ck("a whitespace-only section counts as missing", whitespaceOnly.reconstructed === true);
+}
+{
+  const nothing = reconstructSources("", []);
+  ck("nothing retrieved means nothing invented", nothing.reconstructed === false);
+  ck("and the section stays empty", nothing.sources === "");
+}
+{
+  const many = Array.from({ length: 70 }, (_, i) => `https://x.example/${i}`);
+  const bounded = reconstructSources("", many, 20);
+  ck("a long list is bounded", bounded.sources.split("\n").filter((l) => l.startsWith("http")).length === 20);
+  ck("and says how many were withheld", bounded.sources.includes("20 of 70 retrieved URLs"));
+}

@@ -139,7 +139,7 @@ export const LEAD_RESERVE_USD = envFloat("RA_LEAD_RESERVE_USD", 0.4);
 // Measured, not guessed: $0.90/facet at 8 searches + 6 fetches, $0.67 at 4 + 3.
 // Revise this when the tool budget changes -- an estimate that drifts low
 // re-creates the overshoot it exists to prevent.
-export const ESTIMATED_SUBAGENT_COST_USD = envFloat("RA_SUBAGENT_COST_USD", 0.67);
+export const ESTIMATED_SUBAGENT_COST_USD = envFloat("RA_SUBAGENT_COST_USD", 0.85);
 // Soft, lead-only. Tells the model its ceiling so it wraps up gracefully instead
 // of being cut off mid-synthesis. Minimum 20,000; requires streaming.
 export const LEAD_TASK_BUDGET_TOKENS = 120000;
@@ -150,12 +150,12 @@ export const LEAD_TASK_BUDGET_TOKENS = 120000;
 // execution environment confuses the model.
 export const WEB_SEARCH_TOOL_TYPE = "web_search_20260209";
 export const WEB_FETCH_TOOL_TYPE = "web_fetch_20260209";
-export const MAX_SEARCHES = envInt("RA_MAX_SEARCHES", 4);
+export const MAX_SEARCHES = envInt("RA_MAX_SEARCHES", 8);
 // web_fetch can only retrieve URLs already present in the conversation, so it is
 // inert before the first search. This is the single largest cost driver in the
 // project -- raising it from 5 to 10 doubled per-subagent cost and quadrupled
 // wall time in Phase 1 testing. Change it with measurements, not intuition.
-export const MAX_FETCHES = envInt("RA_MAX_FETCHES", 3);
+export const MAX_FETCHES = envInt("RA_MAX_FETCHES", 5);
 
 // ── Client ───────────────────────────────────────────────────────────────────
 // The TypeScript/JS SDK takes `timeout` in MILLISECONDS (the Python SDK takes
