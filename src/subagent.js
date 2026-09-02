@@ -1,0 +1,175 @@
+import { client } from "./client.js";
+import {
+  MAX_FETCHES,
+  MAX_FINDINGS_CHARS,
+  MAX_SEARCHES,
+  SUBAGENT_EFFORT,
+  SUBAGENT_MAX_ITERATIONS,
+  SUBAGENT_MAX_TOKENS,
+  SUBAGENT_MODEL,
+  SUBAGENT_TIMEOUT_MS,
+  WEB_FETCH_TOOL_TYPE,
+  WEB_SEARCH_TOOL_TYPE,
+} from "./config.js";
+import { SUBAGENT_SYSTEM } from "./prompts.js";
+import { indexMessage, newSourceIndex, unverifiedCitations } from "./sources.js";
+import { collectUsage } from "./usage.js";
+
+// One subagent = one narrow research question, its own context window, and a
+// compressed summary handed back. The lead never sees what happens in here.
+//
+// The subagent declares ONLY server-side tools, so there is no client tool for
+// the runner to execute -- the entire research loop runs server-side inside a
+// single API call. The runner still earns its place: as of @anthropic-ai/sdk
+// 0.123.0 it auto-resumes `pause_turn` (determineNextStepFromStopReason maps it
+// to 'resume'), which is the failure this loop most needs handled.
+//
+// Do NOT push the paused assistant message back yourself -- the runner already
+// pushed it before resuming, and a second push corrupts the conversation. Count
+// resumes for observability; never act on them.
+
+function textOf(message) {
+  return (message?.content ?? [])
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("");
+}
+
+// The model narrates while it works ("Now let me fetch a couple more...") and
+// that narration lands in the same text blocks as the answer. Handing it to the
+// lead would pollute the lead's context with a subagent's inner monologue, so
+// keep only the structured sections the prompt asked for.
+//
+// Falls back to the raw text when the headers are absent -- a subagent that
+// ignored the format is still worth reading, just flagged via wellFormed.
+const SECTION_RE = /^[ \t]*(FINDINGS|EVIDENCE|SOURCES)[ \t]*$/gim;
+
+export function parseSections(text) {
+  const source = String(text ?? "");
+  const marks = [...source.matchAll(SECTION_RE)];
+  if (marks.length === 0) {
+    return { findings: source.trim(), evidence: "", sources: "", wellFormed: false };
+  }
+
+  const sections = {};
+  for (let i = 0; i < marks.length; i += 1) {
+    const name = marks[i][1].toUpperCase();
+    const start = marks[i].index + marks[i][0].length;
+    const end = i + 1 < marks.length ? marks[i + 1].index : source.length;
+    // Later headings win: the model sometimes writes a heading mid-narration
+    // before producing the real section.
+    sections[name] = source.slice(start, end).trim();
+  }
+
+  // Everything before the first heading. Usually working narration -- but when
+  // the model skips the FINDINGS heading and goes straight to EVIDENCE, the
+  // summary itself lives here. Dropping it would discard the substance and
+  // leave the lead with quotes and no analysis, so it becomes the fallback body.
+  const preamble = source.slice(0, marks[0].index).trim();
+
+  return {
+    findings: sections.FINDINGS || preamble,
+    evidence: sections.EVIDENCE ?? "",
+    sources: sections.SOURCES ?? "",
+    // Well-formed means the model actually emitted the heading we asked for --
+    // not merely that we salvaged something usable.
+    wellFormed: Boolean(sections.FINDINGS),
+  };
+}
+
+export async function runSubagent({ task, focus = task, signal } = {}) {
+  if (!task || typeof task !== "string") {
+    throw new TypeError("runSubagent requires a non-empty `task` string");
+  }
+
+  const started = Date.now();
+  const index = newSourceIndex();
+  const timeout = AbortSignal.timeout(SUBAGENT_TIMEOUT_MS);
+  const abort = signal ? AbortSignal.any([signal, timeout]) : timeout;
+
+  const runner = client.beta.messages.toolRunner(
+    {
+      model: SUBAGENT_MODEL,
+      max_tokens: SUBAGENT_MAX_TOKENS,
+      system: [
+        {
+          type: "text",
+          text: SUBAGENT_SYSTEM,
+          cache_control: { type: "ephemeral" },
+        },
+      ],
+      thinking: { type: "adaptive" },
+      output_config: { effort: SUBAGENT_EFFORT },
+      tools: [
+        { type: WEB_SEARCH_TOOL_TYPE, name: "web_search", max_uses: MAX_SEARCHES },
+        { type: WEB_FETCH_TOOL_TYPE, name: "web_fetch", max_uses: MAX_FETCHES },
+      ],
+      max_iterations: SUBAGENT_MAX_ITERATIONS,
+      messages: [{ role: "user", content: task }],
+    },
+    { signal: abort },
+  );
+
+  let last = null;
+  let iterations = 0;
+  let resumes = 0;
+
+  for await (const message of runner) {
+    iterations += 1;
+    last = message;
+    collectUsage(message.usage, "subagent");
+    indexMessage(index, message);
+    if (message.stop_reason === "pause_turn") resumes += 1;
+  }
+
+  const stopReason = last?.stop_reason ?? null;
+  const raw = textOf(last).trim();
+  const parsed = parseSections(raw);
+
+  // What the lead actually receives: the sections, without the narration.
+  const rebuilt = [
+    parsed.findings && `FINDINGS\n${parsed.findings}`,
+    parsed.evidence && `EVIDENCE\n${parsed.evidence}`,
+    parsed.sources && `SOURCES\n${parsed.sources}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+    .trim();
+
+  let findings = rebuilt || raw;
+
+  // The prompt asks for <=400 words; the code enforces a ceiling regardless of
+  // what comes back, because this text lands in the lead's context.
+  let truncated = false;
+  if (findings.length > MAX_FINDINGS_CHARS) {
+    findings = `${findings.slice(0, MAX_FINDINGS_CHARS)}\n\n[truncated]`;
+    truncated = true;
+  }
+
+  // A turn still paused when the iteration cap hit produced partial research.
+  // Flag it rather than handing it to the lead as if it were finished.
+  const incomplete =
+    stopReason === "pause_turn" ||
+    stopReason === "max_tokens" ||
+    iterations >= SUBAGENT_MAX_ITERATIONS;
+
+  return {
+    task,
+    focus,
+    findings,
+    stopReason,
+    iterations,
+    resumes,
+    truncated,
+    wellFormed: parsed.wellFormed,
+    narrationChars: Math.max(0, raw.length - findings.length),
+    incomplete,
+    refused: stopReason === "refusal",
+    sources: [...index.retrieved],
+    toolErrors: index.errors,
+    blockTypes: [...index.blockTypes],
+    // Cited but never retrieved => fabricated. Empty is the healthy result.
+    unverifiedCitations: unverifiedCitations(index, findings),
+    elapsedMs: Date.now() - started,
+  };
+}

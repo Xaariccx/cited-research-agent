@@ -61,7 +61,7 @@ export const WEB_FETCH_TOOL_TYPE = "web_fetch_20260209";
 export const MAX_SEARCHES = 8;
 // web_fetch can only retrieve URLs already present in the conversation, so it is
 // inert before the first search.
-export const MAX_FETCHES = 5;
+export const MAX_FETCHES = 10;
 
 // ── Client ───────────────────────────────────────────────────────────────────
 // The TypeScript/JS SDK takes `timeout` in MILLISECONDS (the Python SDK takes
