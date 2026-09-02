@@ -1,0 +1,3 @@
+EVIDENCE
+- "The biggest changes include template string literals, deferred evaluation of annotations" — https://docs.python.org/3/whatsnew/3.14.html
+- "PEP 779: Free-threaded Python is officially supported" — https://pythoninsider.blogspot.com/2026/02/python-3143-and-31312-are-now-available.html

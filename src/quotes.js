@@ -62,6 +62,13 @@ export function normalize(text) {
     .replace(/…/g, "...")
     .replace(/[   ]/g, " ")
     .replace(/\s+/g, " ")
+    // Stripping tags leaves a space where the tag was, so an inline link inside
+    // a sentence renders as "literals , deferred" or "PEP 779 : free-threaded".
+    // The quote, copied from what a reader sees, has no such space. Without this
+    // the checker fails every quote that spans a link -- which on documentation
+    // pages is most of them, and precisely where it needs to be trusted.
+    .replace(/\s+([,.;:!?%)\]}])/g, "$1")
+    .replace(/([(\[{])\s+/g, "$1")
     .trim()
     .toLowerCase();
 }

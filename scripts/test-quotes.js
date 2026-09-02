@@ -45,3 +45,22 @@ check(
 
 console.log(failed === 0 ? "\nall quote-unit tests passed" : `\n${failed} failed`);
 process.exitCode = failed === 0 ? 0 : 1;
+
+// Regression: stripping an inline link leaves a space before punctuation, which
+// made the verifier reject correct quotes on documentation pages.
+const pageWithLinks = htmlToText(
+  "<p>The biggest changes include <a href='#'>template string literals</a>, " +
+    "<a href='#'>deferred evaluation</a>. See <a href='#'>PEP 779</a>: free-threaded.</p>",
+);
+check(
+  "quote spanning an inline link still matches (comma)",
+  normalize(pageWithLinks).includes(normalize("template string literals, deferred evaluation")),
+);
+check(
+  "quote spanning an inline link still matches (colon)",
+  normalize(pageWithLinks).includes(normalize("PEP 779: free-threaded")),
+);
+check(
+  "genuinely different text still does NOT match",
+  !normalize(pageWithLinks).includes(normalize("template string literals and 47 other things")),
+);
