@@ -49,13 +49,30 @@ export const SUBAGENT_MAX_ITERATIONS = 8;
 export const MAX_RESUMES = 3;
 
 // ── Fan-out ──────────────────────────────────────────────────────────────────
-// Doubles as the concurrency cap: excess tasks queue rather than being dropped.
+// How many facets the lead may request. Width, NOT concurrency -- see below.
 //
 // Measured in Phase 1: one subagent costs ~$0.22 at 5 fetches and ~$0.43 at 10.
 // Fetches are the dominant lever -- each pulls a full page into a context the
 // server re-reads on every internal iteration. 4 subagents x 6 fetches keeps a
 // full run inside the $2 ceiling with room for the lead's synthesis.
 export const MAX_SUBAGENTS = envInt("RA_MAX_SUBAGENTS", 4);
+
+// How many subagents may be IN FLIGHT at once. Deliberately lower than the fan-
+// out width.
+//
+// These were the same number until Phase 5, and that was a real bug. Server-side
+// web search is throttled per account, so concurrent web-tool subagents starve
+// each other rather than sharing capacity:
+//
+//   4 concurrent, no web tools ....... all 4 finished in ~3s
+//   3 concurrent, with web tools ..... all succeeded, but slowest took 273s
+//   4 concurrent, with web tools ..... 1 succeeded, 3 hung past 600s having
+//                                      completed 0 iterations and 0 sources
+//
+// A hung request is the worst outcome available: it costs the full facet, the
+// wall-clock wait, and whatever was spent before the abort. Running narrower
+// trades wall time for work that actually completes.
+export const FANOUT_CONCURRENCY = envInt("RA_FANOUT_CONCURRENCY", 2);
 // Jittered delay between dispatches. Firing N identical requests simultaneously
 // invites a synchronized 429 burst, and retrying a burst just re-collides.
 export const DISPATCH_STAGGER_MS = 150;

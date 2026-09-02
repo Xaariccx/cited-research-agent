@@ -1,4 +1,4 @@
-import { DISPATCH_STAGGER_MS, MAX_SUBAGENTS } from "./config.js";
+import { DISPATCH_STAGGER_MS, FANOUT_CONCURRENCY } from "./config.js";
 
 // Concurrency control for the fan-out.
 //
@@ -33,7 +33,7 @@ export function retryAfterMs(error, fallbackMs = 5000) {
 }
 
 export function createLimiter({
-  concurrency = MAX_SUBAGENTS,
+  concurrency = FANOUT_CONCURRENCY,
   staggerMs = DISPATCH_STAGGER_MS,
   minConcurrency = 1,
 } = {}) {
