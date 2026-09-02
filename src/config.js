@@ -1,0 +1,95 @@
+// Every tunable knob in the project lives here. Nothing else should hardcode a
+// model id, cap, timeout, or price.
+
+// ── Models ───────────────────────────────────────────────────────────────────
+// The lead synthesizes and is worth Opus 5. Subagents do bounded
+// search-and-summarize work, which is where nearly all the token volume lives --
+// so that is where the cost saving lives too. Swapping SUBAGENT_MODEL back to
+// "claude-opus-5" is a one-line change; PRICING below is keyed by model id so the
+// cost estimate follows automatically.
+export const LEAD_MODEL = "claude-opus-5";
+export const SUBAGENT_MODEL = "claude-sonnet-5";
+
+// Effort is the primary cost lever. "medium" is the subagent starting point --
+// sweep it down to "low" during the smoke test and keep the cheaper setting if
+// citation quality holds.
+export const LEAD_EFFORT = "xhigh";
+export const SUBAGENT_EFFORT = "medium";
+
+// max_tokens caps thinking *plus* response text.
+export const LEAD_MAX_TOKENS = 64000;
+export const SUBAGENT_MAX_TOKENS = 16000;
+
+// ── Loop bounds ──────────────────────────────────────────────────────────────
+// The lead's happy path is ~4 iterations (decompose -> fan out -> synthesize ->
+// write). This is a backstop, not a target.
+export const LEAD_MAX_ITERATIONS = 12;
+export const SUBAGENT_MAX_ITERATIONS = 8;
+
+// pause_turn resumes are capped separately from iterations. Each resume also
+// consumes a max_iterations tick, so without its own ceiling one pathological
+// turn eats every tick and the subagent returns nothing.
+export const MAX_RESUMES = 3;
+
+// ── Fan-out ──────────────────────────────────────────────────────────────────
+// Doubles as the concurrency cap: excess tasks queue rather than being dropped.
+export const MAX_SUBAGENTS = 5;
+// Jittered delay between dispatches. Firing N identical requests simultaneously
+// invites a synchronized 429 burst, and retrying a burst just re-collides.
+export const DISPATCH_STAGGER_MS = 150;
+// Per-subagent ceiling so one hung subagent cannot block the whole fan-out.
+export const SUBAGENT_TIMEOUT_MS = 5 * 60 * 1000;
+// Defensive backstop on what enters the lead's context. The subagent prompt asks
+// for <=400 words; the code enforces a ceiling regardless of what comes back.
+export const MAX_FINDINGS_CHARS = 6000;
+
+// ── Budget ───────────────────────────────────────────────────────────────────
+// Hard client-side ceiling, checked before dispatching a subagent and between
+// lead iterations. This is the layer that actually stops spending -- the lead's
+// task_budget is only a suggestion the model can see. Override with --budget.
+export const BUDGET_CEILING_USD = 2.0;
+// Soft, lead-only. Tells the model its ceiling so it wraps up gracefully instead
+// of being cut off mid-synthesis. Minimum 20,000; requires streaming.
+export const LEAD_TASK_BUDGET_TOKENS = 120000;
+
+// ── Server-side tools ────────────────────────────────────────────────────────
+// The _20260209 variants have dynamic filtering built in (code execution runs
+// under the hood), so do NOT additionally declare code_execution -- a second
+// execution environment confuses the model.
+export const WEB_SEARCH_TOOL_TYPE = "web_search_20260209";
+export const WEB_FETCH_TOOL_TYPE = "web_fetch_20260209";
+export const MAX_SEARCHES = 8;
+// web_fetch can only retrieve URLs already present in the conversation, so it is
+// inert before the first search.
+export const MAX_FETCHES = 5;
+
+// ── Client ───────────────────────────────────────────────────────────────────
+// The TypeScript/JS SDK takes `timeout` in MILLISECONDS (the Python SDK takes
+// seconds). Set it explicitly rather than relying on the 10-minute default.
+export const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
+export const MAX_RETRIES = 4;
+
+// ── Pricing (USD per MTok) ───────────────────────────────────────────────────
+// Keyed by model id because the lead and subagents run different models -- a
+// single flat table would price every subagent call at Opus rates and overstate
+// the estimate. Cache write is 1.25x input, cache read is 0.1x input.
+//
+// Sonnet 5 carries introductory pricing of $2/$10 through 2026-08-31; the
+// standard $3/$15 is used here deliberately so the estimate never reads low.
+export const PRICING = {
+  "claude-opus-5": {
+    inputPerMTok: 5.0,
+    outputPerMTok: 25.0,
+    cacheWritePerMTok: 6.25,
+    cacheReadPerMTok: 0.5,
+  },
+  "claude-sonnet-5": {
+    inputPerMTok: 3.0,
+    outputPerMTok: 15.0,
+    cacheWritePerMTok: 3.75,
+    cacheReadPerMTok: 0.3,
+  },
+};
+
+// Billed per request, independent of tokens, and not attributable to a model.
+export const WEB_SEARCH_PER_REQUEST_USD = 0.01; // ~$10 per 1,000 searches

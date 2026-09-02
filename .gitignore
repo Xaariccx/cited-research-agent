@@ -1,0 +1,6 @@
+node_modules/
+.env
+
+# Generated reports are local output, but keep the directory itself.
+reports/*
+!reports/.gitkeep

@@ -1,0 +1,17 @@
+{
+  "name": "research-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Multi-agent research CLI: a lead agent fans out to parallel web-search subagents and synthesizes their findings into a cited Markdown report.",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.123.0",
+    "dotenv": "^16.6.1"
+  }
+}
