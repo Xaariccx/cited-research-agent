@@ -145,12 +145,28 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
   let iterations = 0;
   let resumes = 0;
 
-  for await (const message of runner) {
-    iterations += 1;
-    last = message;
-    collectUsage(message.usage, "subagent");
-    indexMessage(index, message);
-    if (message.stop_reason === "pause_turn") resumes += 1;
+  try {
+    for await (const message of runner) {
+      iterations += 1;
+      last = message;
+      collectUsage(message.usage, "subagent");
+      indexMessage(index, message);
+      if (message.stop_reason === "pause_turn") resumes += 1;
+    }
+  } catch (error) {
+    // A timeout abort surfaces as a generic abort error, which reads identically
+    // to a cancellation and tells you nothing about the cause. Phase 5 lost 3 of
+    // 4 facets this way and the reason was not recoverable from the output.
+    if (timeout.aborted) {
+      const seconds = Math.round(SUBAGENT_TIMEOUT_MS / 1000);
+      throw new Error(
+        `Subagent timed out after ${seconds}s (SUBAGENT_TIMEOUT_MS). ` +
+          `It completed ${iterations} iteration(s) and retrieved ${index.retrieved.size} source(s) ` +
+          `before being aborted. Raise RA_SUBAGENT_TIMEOUT_MS or narrow the facet.`,
+        { cause: error },
+      );
+    }
+    throw error;
   }
 
   const stopReason = last?.stop_reason ?? null;

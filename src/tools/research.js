@@ -53,6 +53,12 @@ export async function runResearchFanout(
           const quotes = verify ? await checkQuotes(result.findings) : null;
           return { ok: true, index: i, focus, result, quotes };
         } catch (error) {
+          // The lead sees only formatFanout's prose. Without this line a failing
+          // fan-out is invisible to whoever is running the command.
+          console.error(
+            `[fanout] FAILED ${label(i, focus)}: ${error?.name ?? "Error"}` +
+              `${error?.status ? ` (HTTP ${error.status})` : ""} — ${error?.message ?? error}`,
+          );
           return {
             ok: false,
             index: i,
@@ -131,15 +137,49 @@ export function formatFanout({ settled }) {
   return `${blocks.join("\n\n")}${missing}`;
 }
 
-export const researchTool = betaTool({
-  name: "run_subagents",
-  description:
+/**
+ * Per-run factory, so the caller can inspect the fan-out afterwards. The static
+ * `researchTool` export below is the same thing without the record.
+ */
+export function createResearchTool() {
+  const runs = [];
+
+  const tool = betaTool({
+    name: "run_subagents",
+    description: RESEARCH_DESCRIPTION,
+    inputSchema: RESEARCH_SCHEMA,
+    run: async ({ tasks }) => {
+      const limiter = createLimiter();
+      const out = await runResearchFanout(tasks, { limiter });
+      runs.push({
+        facets: out.settled.map((s) => ({
+          focus: s.focus,
+          ok: s.ok,
+          error: s.ok ? null : s.error,
+          budgetStopped: Boolean(s.budgetStopped),
+          sources: s.ok ? s.result.sources.length : 0,
+          incomplete: s.ok ? s.result.incomplete : null,
+          quotes: s.quotes ?? null,
+          elapsedMs: s.ok ? s.result.elapsedMs : null,
+        })),
+        limiter: limiter.stats(),
+        elapsedMs: out.elapsedMs,
+      });
+      return formatFanout(out);
+    },
+  });
+
+  return { tool, runs };
+}
+
+const RESEARCH_DESCRIPTION =
     "Research several independent facets of the question in parallel. Each facet is handled " +
     "by its own subagent with its own web search budget, and returns compressed findings with " +
     "sources. Call this ONCE with every facet you want researched — calling it repeatedly " +
     "wastes budget and time. You cannot search the web yourself; this is the only way to " +
-    "gather information.",
-  inputSchema: {
+    "gather information.";
+
+const RESEARCH_SCHEMA = {
     type: "object",
     properties: {
       tasks: {
@@ -168,8 +208,13 @@ export const researchTool = betaTool({
         },
       },
     },
-    required: ["tasks"],
-    additionalProperties: false,
-  },
+  required: ["tasks"],
+  additionalProperties: false,
+};
+
+export const researchTool = betaTool({
+  name: "run_subagents",
+  description: RESEARCH_DESCRIPTION,
+  inputSchema: RESEARCH_SCHEMA,
   run: async ({ tasks }) => formatFanout(await runResearchFanout(tasks)),
 });

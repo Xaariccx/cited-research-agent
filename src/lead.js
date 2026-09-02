@@ -9,7 +9,7 @@ import {
 } from "./config.js";
 import { LEAD_SYSTEM } from "./prompts.js";
 import { createReportTool } from "./tools/report.js";
-import { researchTool } from "./tools/research.js";
+import { createResearchTool } from "./tools/research.js";
 import { collectUsage } from "./usage.js";
 
 // The lead: decompose, delegate, synthesize, write.
@@ -23,6 +23,7 @@ import { collectUsage } from "./usage.js";
 
 export async function runLead(question, { onText = () => {} } = {}) {
   const report = createReportTool();
+  const research = createResearchTool();
   const started = Date.now();
 
   const runner = client.beta.messages.toolRunner({
@@ -38,7 +39,7 @@ export async function runLead(question, { onText = () => {} } = {}) {
       task_budget: { type: "tokens", total: LEAD_TASK_BUDGET_TOKENS },
     },
     betas: ["task-budgets-2026-03-13"],
-    tools: [researchTool, report.tool],
+    tools: [research.tool, report.tool],
     max_iterations: LEAD_MAX_ITERATIONS,
     stream: true,
     messages: [{ role: "user", content: question }],
@@ -77,6 +78,9 @@ export async function runLead(question, { onText = () => {} } = {}) {
     // The lead's prose may claim a report it never wrote; this is the record of
     // what actually reached disk.
     reports: [...report.written],
+    // What the fan-out actually did. The lead's prose describes this second-hand;
+    // this is the record.
+    fanouts: research.runs,
     wroteReport: report.written.length > 0,
     budgetStopped: Boolean(budgetStop),
     budgetError: budgetStop?.message ?? null,

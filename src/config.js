@@ -60,7 +60,14 @@ export const MAX_SUBAGENTS = envInt("RA_MAX_SUBAGENTS", 4);
 // invites a synchronized 429 burst, and retrying a burst just re-collides.
 export const DISPATCH_STAGGER_MS = 150;
 // Per-subagent ceiling so one hung subagent cannot block the whole fan-out.
-export const SUBAGENT_TIMEOUT_MS = 5 * 60 * 1000;
+//
+// Raised from 5 to 10 minutes after a Phase 5 run lost 3 of 4 facets to it. A
+// single subagent was already measured at 273s in Phase 3 with 3 running; server
+// -side web tools get slower as concurrency rises, so 5 minutes was inside the
+// normal range rather than safely outside it. An abort costs the whole facet and
+// everything already spent on it, so this errs long -- the budget ceiling, not
+// the clock, is what should stop a runaway.
+export const SUBAGENT_TIMEOUT_MS = envInt("RA_SUBAGENT_TIMEOUT_MS", 10 * 60 * 1000);
 // Defensive backstop on what enters the lead's context. The subagent prompt asks
 // for <=400 words; the code enforces a ceiling regardless of what comes back.
 export const MAX_FINDINGS_CHARS = 6000;

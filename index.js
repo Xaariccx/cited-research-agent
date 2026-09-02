@@ -47,6 +47,21 @@ console.log(`iterations ${result.iterations}${result.hitIterationCap ? " (hit ca
 console.log(`stop       ${result.stopReason}`);
 console.log(`elapsed    ${(result.elapsedMs / 1000).toFixed(1)}s`);
 
+for (const [n, run] of result.fanouts.entries()) {
+  const tag = result.fanouts.length > 1 ? ` #${n + 1}` : "";
+  console.log(`
+fan-out${tag}  ${(run.elapsedMs / 1000).toFixed(1)}s | ${JSON.stringify(run.limiter)}`);
+  for (const f of run.facets) {
+    const status = f.ok ? "ok  " : f.budgetStopped ? "$$$ " : "FAIL";
+    const detail = f.ok
+      ? `${(f.elapsedMs / 1000).toFixed(1)}s, ${f.sources} sources` +
+        (f.quotes ? `, quotes ${f.quotes.verified}/${f.quotes.total}` : "") +
+        (f.incomplete ? ", INCOMPLETE" : "")
+      : f.error;
+    console.log(`  ${status} ${f.focus} — ${detail}`);
+  }
+}
+
 if (result.wroteReport) {
   for (const file of result.reports) {
     console.log(`report     ${path.relative(process.cwd(), file)}`);
