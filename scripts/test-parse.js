@@ -1,5 +1,5 @@
 // Offline unit test for the narration stripper. No API calls, no spend.
-import { capFindings, finalText, parseSections } from "../src/subagent.js";
+import { capFindings, finalText, parseSections, reconstructSources } from "../src/subagent.js";
 
 const REAL_SAMPLE = `Good. Now let me fetch a couple more August items for detail: the watermark change.I've hit the tool-use limit for this session.
 

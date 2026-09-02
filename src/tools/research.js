@@ -154,6 +154,14 @@ export function formatFanout({ settled }) {
     if (s.quotes && s.quotes.notFound === 0 && s.quotes.verified > 0) {
       notes.push(`QUOTE CHECK: ${s.quotes.verified}/${s.quotes.total} quotes verified verbatim.`);
     }
+    if (s.result.sourcesReconstructed) {
+      notes.push(
+        "RECONSTRUCTED SOURCES: this subagent did not deliver its own source list, so the " +
+          "harness rebuilt it from the URLs actually retrieved. The URLs are real and were " +
+          "retrieved this session, but they are NOT matched to individual claims — cite them " +
+          "as general sources for this facet, never as the source of a specific quote.",
+      );
+    }
 
     return [
       `## ${label(s.index, s.focus)}`,
@@ -212,6 +220,15 @@ export function createResearchTool() {
           incomplete: s.ok ? s.result.incomplete : null,
           quotes: s.quotes ?? null,
           elapsedMs: s.ok ? s.result.elapsedMs : null,
+          // A facet can print "ok, 79 sources" while telling the lead it found
+          // nothing. These are the three signals that distinguish the two, and
+          // runSubagent already returned all of them -- they were simply never
+          // surfaced, so the contradiction was only visible by reading the
+          // finished report.
+          stopReason: s.ok ? s.result.stopReason : null,
+          wellFormed: s.ok ? s.result.wellFormed : null,
+          truncated: s.ok ? s.result.truncated : null,
+          toolErrors: s.ok ? (s.result.toolErrors ?? []) : [],
         })),
         limiter: limiter.stats(),
         elapsedMs: out.elapsedMs,

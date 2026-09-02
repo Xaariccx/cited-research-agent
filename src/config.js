@@ -87,7 +87,17 @@ export const DISPATCH_STAGGER_MS = 150;
 export const SUBAGENT_TIMEOUT_MS = envInt("RA_SUBAGENT_TIMEOUT_MS", 10 * 60 * 1000);
 // Defensive backstop on what enters the lead's context. The subagent prompt asks
 // for <=400 words; the code enforces a ceiling regardless of what comes back.
-export const MAX_FINDINGS_CHARS = 6000;
+// Raised from 6000 after a Phase 5 facet was cut mid-sentence at "Stack-pressure
+// a—", taking its whole source list with it. 4 facets x 8000 chars is ~8k tokens
+// of lead context against the ~870k a run already moves, so the headroom is free
+// and the truncation it prevents was not.
+export const MAX_FINDINGS_CHARS = 8000;
+
+// When the model never emits its own SOURCES section, the harness rebuilds one
+// from the URLs the tools actually returned (see subagent.js). Bounded, because a
+// subagent can retrieve 70+ URLs and an unbounded list would crowd out the very
+// prose it exists to support.
+export const MAX_RECONSTRUCTED_SOURCES = envInt("RA_MAX_RECONSTRUCTED_SOURCES", 20);
 
 // Quote fidelity runs over plain HTTP, so it costs nothing but a little wall
 // time. On by default: the lead's report is only as trustworthy as the quotes
@@ -98,11 +108,19 @@ export const VERIFY_QUOTES_IN_FANOUT = process.env.RA_SKIP_QUOTE_CHECK !== "1";
 // Hard client-side ceiling, checked before dispatching a subagent and between
 // lead iterations. This is the layer that actually stops spending -- the lead's
 // task_budget is only a suggestion the model can see. Override with --budget.
-// Measured in the first full Phase 5 run: 3 completed facets + lead synthesis
-// came to $1.66 ($0.37/facet of subagent tokens, $0.08/facet of search requests,
-// $0.31 for the lead). A fourth facet does not fit under $2.00, and the facet
-// that fell off was the one the lead itself called central to the question.
-export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 2.75);
+// Sized so FOUR facets are actually admitted, because admission control -- not
+// this number alone -- decides the fan-out width. affordableFacets() computes
+// floor((ceiling - spent - LEAD_RESERVE_USD) / ESTIMATED_SUBAGENT_COST_USD), so
+// a ceiling that merely covers four facets in total still dispatches three:
+//
+//   $2.75 -> floor((2.75 - ~0.10 - 0.40) / 0.67) = 3   <- silently drops one
+//   $3.50 -> floor((3.50 - ~0.10 - 0.40) / 0.67) = 4
+//
+// Expected spend at the current 4-search/3-fetch tool budget is ~$0.67/facet plus
+// ~$0.31 for the lead, so a 4-facet run lands near $3.00 and the ceiling is
+// headroom rather than a target. Raise ESTIMATED_SUBAGENT_COST_USD and this
+// together whenever the tool budget changes.
+export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 3.5);
 
 // Held back from the fan-out so the lead can always afford to synthesize.
 //

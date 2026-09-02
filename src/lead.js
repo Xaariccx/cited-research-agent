@@ -71,9 +71,15 @@ export async function runLead(question, { onText = () => {} } = {}) {
   let iterations = 0;
   let last = null;
   let budgetStop = null;
+  let leadError = null;
   const leadTexts = [];
 
-  for await (const stream of runner) {
+  // The fan-out isolates subagent failures, but the lead's OWN request was
+  // unprotected: an API error here crashed the process, losing the salvage, the
+  // usage summary, and any chance of a clean message. Observed when the account
+  // ran out of credit -- a stack trace where a one-line explanation belonged.
+  try {
+    for await (const stream of runner) {
     iterations += 1;
     stream.on("text", onText);
 
@@ -98,6 +104,11 @@ export async function runLead(question, { onText = () => {} } = {}) {
     }
   }
 
+  } catch (error) {
+    if (error instanceof BudgetExceededError) throw error;
+    leadError = error;
+  }
+
   const stopReason = last?.stop_reason ?? null;
   const hitIterationCap = iterations >= LEAD_MAX_ITERATIONS;
 
@@ -107,7 +118,9 @@ export async function runLead(question, { onText = () => {} } = {}) {
   let salvagePath = null;
   let salvageError = null;
   if (report.written.length === 0) {
-    const reason = budgetStop
+    const reason = leadError
+      ? `the lead request failed: ${leadError.message ?? leadError}`
+      : budgetStop
       ? "stopped by the spend ceiling"
       : hitIterationCap
         ? `hit the ${LEAD_MAX_ITERATIONS}-iteration cap`
@@ -140,6 +153,7 @@ export async function runLead(question, { onText = () => {} } = {}) {
     salvagePath,
     salvageError,
     budgetStopped: Boolean(budgetStop),
+    leadError: leadError ? (leadError.message ?? String(leadError)) : null,
     budgetError: budgetStop?.message ?? null,
     hitIterationCap,
     elapsedMs: Date.now() - started,

@@ -3,6 +3,7 @@ import {
   MAX_FETCHES,
   LEAD_RESERVE_USD,
   MAX_FINDINGS_CHARS,
+  MAX_RECONSTRUCTED_SOURCES,
   MAX_SEARCHES,
   SUBAGENT_EFFORT,
   SUBAGENT_MAX_ITERATIONS,
@@ -154,6 +155,39 @@ export function capFindings(parsed, fallback, limit = MAX_FINDINGS_CHARS) {
 }
 
 
+/**
+ * Guarantee the lead gets URLs even when the model never finished writing its
+ * SOURCES section.
+ *
+ * capFindings protects that section -- but only one the model actually wrote.
+ * When generation is cut off mid-sentence the section never exists, so there is
+ * nothing left to protect and every URL is lost. A Phase 5 facet reached the lead
+ * exactly that way: cut at "Stack-pressure a—", 74 retrieved sources, zero URLs
+ * delivered, and the lead correctly refused to cite any of them.
+ *
+ * sources.js already extracted every URL the tools returned, so the list does not
+ * depend on the model finishing its sentence. The model's own list always wins
+ * when it exists -- it is matched to specific claims, and this one is not.
+ */
+export function reconstructSources(ownSources, retrieved, limit = MAX_RECONSTRUCTED_SOURCES) {
+  const own = String(ownSources ?? "").trim();
+  const urls = Array.isArray(retrieved) ? retrieved : [];
+  if (own || urls.length === 0) return { sources: own, reconstructed: false };
+
+  return {
+    sources: [
+      ...urls.slice(0, limit),
+      urls.length > limit ? `[${limit} of ${urls.length} retrieved URLs listed]` : null,
+      "[Reconstructed by the harness from retrieved URLs — the subagent did not emit its " +
+        "own SOURCES section. These URLs were retrieved this session, but are NOT matched " +
+        "to individual claims above.]",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    reconstructed: true,
+  };
+}
+
 export async function runSubagent({ task, focus = task, signal } = {}) {
   if (!task || typeof task !== "string") {
     throw new TypeError("runSubagent requires a non-empty `task` string");
@@ -235,11 +269,26 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
   const raw = finalText(last).trim();
   const parsed = parseSections(raw);
 
+  // capFindings protects the SOURCES section -- but only one the model actually
+  // wrote. When generation is cut off mid-sentence the section never exists, so
+  // there is nothing left to protect and every URL is lost. A Phase 5 facet
+  // reached the lead that way: cut at "Stack-pressure a—", 74 retrieved sources,
+  // zero URLs delivered, and the lead correctly refused to cite any of them.
+  //
+  // sources.js already extracted every URL the tools actually returned, so the
+  // list does not depend on the model finishing its sentence. Rebuild from that.
+  const { sources: sourcesSection, reconstructed: sourcesReconstructed } = reconstructSources(
+    parsed.sources,
+    [...index.retrieved],
+  );
+
+  const sectioned = { ...parsed, sources: sourcesSection };
+
   // What the lead actually receives: the sections, without the narration.
   const rebuilt = [
-    parsed.findings && `FINDINGS\n${parsed.findings}`,
-    parsed.evidence && `EVIDENCE\n${parsed.evidence}`,
-    parsed.sources && `SOURCES\n${parsed.sources}`,
+    sectioned.findings && `FINDINGS\n${sectioned.findings}`,
+    sectioned.evidence && `EVIDENCE\n${sectioned.evidence}`,
+    sectioned.sources && `SOURCES\n${sectioned.sources}`,
   ]
     .filter(Boolean)
     .join("\n\n")
@@ -252,7 +301,7 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
   // claims with the supporting quotes and URLs cut off. Observed in a Phase 5
   // run: 15.7KB of findings containing zero URLs, from subagents that had each
   // retrieved 40-57 sources.
-  const capped = capFindings(parsed, rebuilt || raw);
+  const capped = capFindings(sectioned, rebuilt || raw);
   const findings = capped.text;
   const truncated = capped.truncated;
 
@@ -271,6 +320,7 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
     iterations,
     resumes,
     truncated,
+    sourcesReconstructed,
     wellFormed: parsed.wellFormed,
     narrationChars: Math.max(0, raw.length - findings.length),
     incomplete,

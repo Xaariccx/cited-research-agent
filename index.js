@@ -53,10 +53,21 @@ for (const [n, run] of result.fanouts.entries()) {
 fan-out${tag}  ${(run.elapsedMs / 1000).toFixed(1)}s | ${JSON.stringify(run.limiter)}`);
   for (const f of run.facets) {
     const status = f.ok ? "ok  " : f.budgetStopped ? "$$$ " : "FAIL";
+    // Flags first, facts second: a facet that printed a clean "ok, 79 sources"
+    // while reporting itself blocked to the lead is the failure this line exists
+    // to make visible.
+    const flags = [
+      f.incomplete ? "INCOMPLETE" : null,
+      f.truncated ? "TRUNCATED" : null,
+      f.wellFormed === false ? "UNSTRUCTURED" : null,
+      f.toolErrors?.length ? `TOOL-ERR(${f.toolErrors.join(",")})` : null,
+    ].filter(Boolean);
+
     const detail = f.ok
       ? `${(f.elapsedMs / 1000).toFixed(1)}s, ${f.sources} sources` +
         (f.quotes ? `, quotes ${f.quotes.verified}/${f.quotes.total}` : "") +
-        (f.incomplete ? ", INCOMPLETE" : "")
+        (f.stopReason && f.stopReason !== "end_turn" ? `, stop ${f.stopReason}` : "") +
+        (flags.length ? `  [${flags.join(" ")}]` : "")
       : f.error;
     console.log(`  ${status} ${f.focus} — ${detail}`);
   }
@@ -78,6 +89,13 @@ if (result.wroteReport) {
   } else {
     console.log("salvage    nothing to save — no findings and no lead output");
   }
+}
+
+if (result.leadError) {
+  // A failure the run could not proceed past. Say so in one line -- the stack
+  // trace this replaced told the reader nothing they could act on.
+  console.log(`
+LEAD REQUEST FAILED: ${result.leadError}`);
 }
 
 if (result.budgetStopped) {
