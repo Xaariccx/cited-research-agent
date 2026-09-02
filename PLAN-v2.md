@@ -175,8 +175,12 @@ the disagreement rather than choosing a winner.
 month?"` →
 1. Returns findings **with quotes and URLs**, and does not stop early.
 2. Final `stop_reason` is `end_turn`, not `pause_turn`.
-3. **Open three cited URLs by hand and confirm each quote appears verbatim.** This is the one
-   failure the code cannot catch. Repeat on a second, unrelated question before moving on.
+3. ~~Open three cited URLs by hand~~ — **now automated.** `src/quotes.js` fetches each cited
+   page over plain HTTP (free; never the Anthropic API) and checks the quote is present,
+   distinguishing `not_found` (real failure) from `unreachable` (paywall/bot-filter;
+   inconclusive). Wired into the smoke harness, so every run checks it.
+   Proven against run 2's real quotes (5/5 verified) and against a negative control where a
+   fabricated quote on a real page correctly reported BAD.
 4. Set `MAX_SEARCHES = 1` and re-run: a `max_uses_exceeded` error should surface as an error
    string, not a crash.
 

@@ -1,0 +1,6 @@
+EVIDENCE
+- "The larger ionic radius of Na+ (1.02Å vs 0.76Å for Li+) affects intercalation kinetics and structural stability of electrode materials during cycling." — https://xray.greyb.com/ev-battery/sodium-ion-batteries
+- "sodium-ion batteries have lower energy density and shorter lifespans compared to their lithium-ion counterparts—challenges the SAGES is seeking to overcome." — https://www.pnnl.gov/publications/pnnl-led-grid-focused-alliance-drives-sodium-ion-battery-innovation
+- "Existing sodium-ion batteries have a cycle life of 5,000 times, significantly lower than the cycle life of commercial lithium iron phosphate batteries, which is 8,000-10,000 times." — https://www.gep.com/blog/strategy/lithium-ion-vs-sodium-ion-battery
+- "Lack of a well-established supply chain for the materials used in the batteries." — https://www.gep.com/blog/strategy/lithium-ion-vs-sodium-ion-battery
+- "The cells have lower energy density than lithium-ion ones, which makes them more suitable for energy storage systems or less demanding applications like low-cost EVs. And the technology just isn't as mature as lithium iron phosphate (LFP)" — https://insideevs.com/news/779015/sodium-ion-batteries-grid-scale-energy-storage/

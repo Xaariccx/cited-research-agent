@@ -1,0 +1,5 @@
+# Keep line endings LF everywhere. Without this, git rewrites the working copy to
+# CRLF on Windows, which silently breaks exact-match tooling that assumes LF.
+* text=auto eol=lf
+*.png binary
+*.pdf binary

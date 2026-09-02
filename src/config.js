@@ -1,6 +1,16 @@
 // Every tunable knob in the project lives here. Nothing else should hardcode a
 // model id, cap, timeout, or price.
 
+// A few caps accept an env override so experiments (and failure-path tests) do
+// not require editing this file. Env wins when set to a valid positive number.
+// Requires src/env.js to have been imported first -- it loads .env.
+function envInt(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
 // ── Models ───────────────────────────────────────────────────────────────────
 // The lead synthesizes and is worth Opus 5. Subagents do bounded
 // search-and-summarize work, which is where nearly all the token volume lives --
@@ -38,7 +48,7 @@ export const MAX_RESUMES = 3;
 // Fetches are the dominant lever -- each pulls a full page into a context the
 // server re-reads on every internal iteration. 4 subagents x 6 fetches keeps a
 // full run inside the $2 ceiling with room for the lead's synthesis.
-export const MAX_SUBAGENTS = 4;
+export const MAX_SUBAGENTS = envInt("RA_MAX_SUBAGENTS", 4);
 // Jittered delay between dispatches. Firing N identical requests simultaneously
 // invites a synchronized 429 burst, and retrying a burst just re-collides.
 export const DISPATCH_STAGGER_MS = 150;
@@ -63,12 +73,12 @@ export const LEAD_TASK_BUDGET_TOKENS = 120000;
 // execution environment confuses the model.
 export const WEB_SEARCH_TOOL_TYPE = "web_search_20260209";
 export const WEB_FETCH_TOOL_TYPE = "web_fetch_20260209";
-export const MAX_SEARCHES = 8;
+export const MAX_SEARCHES = envInt("RA_MAX_SEARCHES", 8);
 // web_fetch can only retrieve URLs already present in the conversation, so it is
 // inert before the first search. This is the single largest cost driver in the
 // project -- raising it from 5 to 10 doubled per-subagent cost and quadrupled
 // wall time in Phase 1 testing. Change it with measurements, not intuition.
-export const MAX_FETCHES = 6;
+export const MAX_FETCHES = envInt("RA_MAX_FETCHES", 6);
 
 // ── Client ───────────────────────────────────────────────────────────────────
 // The TypeScript/JS SDK takes `timeout` in MILLISECONDS (the Python SDK takes

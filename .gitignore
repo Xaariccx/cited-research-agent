@@ -4,3 +4,6 @@ node_modules/
 # Generated reports are local output, but keep the directory itself.
 reports/*
 !reports/.gitkeep
+# Test fixtures are checked in: they are real quotes from real runs, and the
+# quote verifier is only trustworthy if it keeps passing against them.
+!reports/.fixtures

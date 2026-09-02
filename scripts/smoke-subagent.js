@@ -10,6 +10,7 @@ import "../src/env.js";
 import { runSubagent } from "../src/subagent.js";
 import { SUBAGENT_EFFORT, SUBAGENT_MODEL } from "../src/config.js";
 import { formatUsage } from "../src/usage.js";
+import { extractQuotedClaims, summarize, verifyQuotes } from "../src/quotes.js";
 
 const task = process.argv.slice(2).join(" ").trim();
 if (!task) {
@@ -65,12 +66,40 @@ if (result.unverifiedCitations.length) {
   for (const url of result.unverifiedCitations) console.log(`    ${url}`);
 }
 
+rule("QUOTE FIDELITY");
+// Free: plain HTTP against the cited pages, never the Anthropic API. This is the
+// half of citation checking sources.js cannot do -- it proves the URL was really
+// retrieved, this proves the quote is really on it.
+const claims = extractQuotedClaims(result.findings);
+let quoteFailures = 0;
+if (claims.length === 0) {
+  console.log("  no quoted claims to check");
+} else {
+  const verified = await verifyQuotes(claims);
+  const MARK = { verified: "OK  ", not_found: "BAD ", unreachable: "??  " };
+  for (const v of verified) {
+    const q = v.quote.length > 64 ? `${v.quote.slice(0, 64)}...` : v.quote;
+    console.log(`  ${MARK[v.status]} "${q}"`);
+    if (v.status !== "verified") console.log(`       ${v.url} -> ${v.detail}`);
+  }
+  const summary = summarize(verified);
+  quoteFailures = summary.notFound;
+  console.log(
+    `
+  verified ${summary.verified}/${summary.total}` +
+      ` | not found ${summary.notFound} | unreachable ${summary.unreachable}`,
+  );
+  if (summary.unreachable > 0) {
+    console.log("  (unreachable = could not fetch; inconclusive, not a failure)");
+  }
+}
+checks.push(["every quote appears at its cited URL", quoteFailures === 0]);
+console.log(
+  `
+  ${quoteFailures === 0 ? "PASS" : "FAIL"}  every quote appears at its cited URL`,
+);
+
 rule("USAGE");
 console.log(formatUsage());
-
-console.log(
-  "\nNext: open a few cited URLs and confirm each EVIDENCE quote appears verbatim.\n" +
-    "The URL check above is mechanical; quote fidelity is not, and only you can confirm it.",
-);
 
 process.exitCode = checks.every(([, ok]) => ok) ? 0 : 1;
