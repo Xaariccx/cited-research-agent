@@ -65,6 +65,11 @@ export const SUBAGENT_TIMEOUT_MS = 5 * 60 * 1000;
 // for <=400 words; the code enforces a ceiling regardless of what comes back.
 export const MAX_FINDINGS_CHARS = 6000;
 
+// Quote fidelity runs over plain HTTP, so it costs nothing but a little wall
+// time. On by default: the lead's report is only as trustworthy as the quotes
+// underneath it, and a flagged bad quote is far cheaper than a published one.
+export const VERIFY_QUOTES_IN_FANOUT = process.env.RA_SKIP_QUOTE_CHECK !== "1";
+
 // ── Budget ───────────────────────────────────────────────────────────────────
 // Hard client-side ceiling, checked before dispatching a subagent and between
 // lead iterations. This is the layer that actually stops spending -- the lead's

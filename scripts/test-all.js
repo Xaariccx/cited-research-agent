@@ -6,6 +6,7 @@ const suites = [
   ["quotes", "scripts/test-quotes.js"],
   ["limits", "scripts/test-limits.js"],
   ["budget", "scripts/test-budget.js"],
+  ["fanout", "scripts/test-fanout.js"],
 ];
 
 let failed = 0;

@@ -1,0 +1,175 @@
+import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
+import { BudgetExceededError } from "../budget.js";
+import { MAX_SUBAGENTS, VERIFY_QUOTES_IN_FANOUT } from "../config.js";
+import { createLimiter } from "../limits.js";
+import { extractQuotedClaims, summarize, verifyQuotes } from "../quotes.js";
+import { runSubagent } from "../subagent.js";
+
+// The fan-out. One tool call, N parallel subagents, one string back.
+//
+// A task list rather than one tool per subagent: it makes the fan-out explicit,
+// lets the code enforce concurrency, and returns everything in a single
+// tool_result instead of depending on the model to batch its calls.
+//
+// The lead sees ONLY what this function returns. That is the whole compression
+// mechanism -- raw search results and page content stay inside each subagent's
+// own context window and never reach the lead.
+
+function label(index, focus) {
+  return `Subagent ${index + 1} — ${focus}`;
+}
+
+/** Free (plain HTTP). Annotates quotes the cited page does not actually contain. */
+async function checkQuotes(findings) {
+  const claims = extractQuotedClaims(findings);
+  if (claims.length === 0) return null;
+  try {
+    return summarize(await verifyQuotes(claims));
+  } catch {
+    // Verification is a bonus, never a reason to lose research.
+    return null;
+  }
+}
+
+/**
+ * Run every task, isolating failures. One subagent blowing up must not discard
+ * the others' work -- a partially successful fan-out is still useful, and the
+ * lead is told exactly which facets are missing.
+ */
+export async function runResearchFanout(
+  tasks,
+  // `runner` is injectable so the fan-out's failure isolation and concurrency can
+  // be tested offline against a fake, with no API spend.
+  { limiter = createLimiter(), runner = runSubagent, verify = VERIFY_QUOTES_IN_FANOUT } = {},
+) {
+  const started = Date.now();
+
+  const settled = await Promise.all(
+    tasks.map((entry, i) =>
+      limiter.run(async () => {
+        const focus = entry.focus?.trim() || entry.task;
+        try {
+          const result = await runner({ task: entry.task, focus });
+          const quotes = verify ? await checkQuotes(result.findings) : null;
+          return { ok: true, index: i, focus, result, quotes };
+        } catch (error) {
+          return {
+            ok: false,
+            index: i,
+            focus,
+            // Budget aborts are expected control flow, not crashes. Naming them
+            // distinctly stops the lead reading a spend stop as a research gap.
+            budgetStopped: error instanceof BudgetExceededError,
+            error: error?.message ?? String(error),
+          };
+        }
+      }),
+    ),
+  );
+
+  return { settled, elapsedMs: Date.now() - started, limiter };
+}
+
+/** Render the fan-out for the lead. This text is the lead's entire research input. */
+export function formatFanout({ settled }) {
+  const succeeded = settled.filter((s) => s.ok);
+  const failed = settled.filter((s) => !s.ok);
+
+  if (succeeded.length === 0) {
+    const why = failed.map((f) => `- ${label(f.index, f.focus)}: ${f.error}`).join("\n");
+    return (
+      `NO RESEARCH WAS COLLECTED. Every subagent failed:\n${why}\n\n` +
+      `Do not attempt to answer from your own knowledge. Report the failure.`
+    );
+  }
+
+  const blocks = succeeded.map((s) => {
+    const notes = [];
+    if (s.result.incomplete) {
+      notes.push("INCOMPLETE: this subagent stopped early; its coverage is partial.");
+    }
+    if (s.result.unverifiedCitations.length > 0) {
+      notes.push(
+        `UNVERIFIED URLS (cited but never retrieved — do not reuse): ` +
+          s.result.unverifiedCitations.join(", "),
+      );
+    }
+    if (s.quotes?.notFound > 0) {
+      notes.push(
+        `QUOTE CHECK: ${s.quotes.notFound} of ${s.quotes.total} quotes were NOT found on the ` +
+          `page they cite. Treat those as unsupported and do not repeat them.`,
+      );
+    }
+    if (s.quotes && s.quotes.notFound === 0 && s.quotes.verified > 0) {
+      notes.push(`QUOTE CHECK: ${s.quotes.verified}/${s.quotes.total} quotes verified verbatim.`);
+    }
+
+    return [
+      `## ${label(s.index, s.focus)}`,
+      notes.length ? notes.map((n) => `> ${n}`).join("\n") : null,
+      "",
+      s.result.findings,
+    ]
+      .filter((part) => part !== null)
+      .join("\n");
+  });
+
+  const missing = failed.length
+    ? [
+        "",
+        "## Facets with NO findings",
+        ...failed.map(
+          (f) =>
+            `- ${label(f.index, f.focus)} — ${
+              f.budgetStopped ? "stopped by the spend ceiling" : f.error
+            }`,
+        ),
+        "Say plainly in the report that these were not researched. Do not fill the gap from memory.",
+      ].join("\n")
+    : "";
+
+  return `${blocks.join("\n\n")}${missing}`;
+}
+
+export const researchTool = betaTool({
+  name: "run_subagents",
+  description:
+    "Research several independent facets of the question in parallel. Each facet is handled " +
+    "by its own subagent with its own web search budget, and returns compressed findings with " +
+    "sources. Call this ONCE with every facet you want researched — calling it repeatedly " +
+    "wastes budget and time. You cannot search the web yourself; this is the only way to " +
+    "gather information.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      tasks: {
+        type: "array",
+        minItems: 1,
+        maxItems: MAX_SUBAGENTS,
+        description:
+          "One entry per independent facet. Facets should not overlap — duplicated work " +
+          "costs the same as new work and returns less.",
+        items: {
+          type: "object",
+          properties: {
+            task: {
+              type: "string",
+              description:
+                "The self-contained research question for this subagent. It sees none of " +
+                "the conversation, so include every detail it needs.",
+            },
+            focus: {
+              type: "string",
+              description: "A short label for this facet, used in the report structure.",
+            },
+          },
+          required: ["task", "focus"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["tasks"],
+    additionalProperties: false,
+  },
+  run: async ({ tasks }) => formatFanout(await runResearchFanout(tasks)),
+});
