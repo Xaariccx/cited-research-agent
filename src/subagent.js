@@ -103,6 +103,56 @@ export function parseSections(text) {
   };
 }
 
+/**
+ * Fit the subagent's output into MAX_FINDINGS_CHARS, dropping the least
+ * verifiable material first. Order of sacrifice: FINDINGS prose, then EVIDENCE
+ * quotes, and SOURCES last -- a claim whose URL was cut cannot be checked by
+ * anyone downstream, which is the one thing this pipeline must never produce.
+ */
+export function capFindings(parsed, fallback, limit = MAX_FINDINGS_CHARS) {
+  const findings = parsed?.findings ?? "";
+  const evidence = parsed?.evidence ?? "";
+  const sources = parsed?.sources ?? "";
+
+  const assemble = (f, e, sr, note) =>
+    [f && `FINDINGS\n${f}`, e && `EVIDENCE\n${e}`, sr && `SOURCES\n${sr}`, note]
+      .filter(Boolean)
+      .join("\n\n");
+
+  const full = assemble(findings, evidence, sources, "") || fallback || "";
+  if (full.length <= limit) return { text: full, truncated: false };
+
+  // Nothing parsed to protect -- a plain cut is all that is available.
+  if (!findings && !evidence && !sources) {
+    return { text: `${String(fallback).slice(0, limit)}\n\n[truncated]`, truncated: true };
+  }
+
+  const note = "[FINDINGS prose truncated; evidence and sources preserved in full]";
+  // assemble() prepends the section heading and joins with a blank line, and
+  // neither was counted in the budget below -- hence the constant.
+  const SECTION_OVERHEAD = 11;
+  const budget = limit - assemble("", evidence, sources, note).length - SECTION_OVERHEAD;
+  if (budget > 200) {
+    return {
+      text: assemble(findings.slice(0, budget).trim(), evidence, sources, note),
+      truncated: true,
+    };
+  }
+
+  // Evidence will not fit either. Keep sources whole and trim quotes instead.
+  const srcNote = "[prose and some evidence dropped; sources preserved in full]";
+  const srcBudget = limit - assemble("", "", sources, srcNote).length - SECTION_OVERHEAD;
+  if (srcBudget > 200) {
+    return {
+      text: assemble("", evidence.slice(0, srcBudget).trim(), sources, srcNote),
+      truncated: true,
+    };
+  }
+
+  return { text: assemble("", "", sources, "[only sources retained]"), truncated: true };
+}
+
+
 export async function runSubagent({ task, focus = task, signal } = {}) {
   if (!task || typeof task !== "string") {
     throw new TypeError("runSubagent requires a non-empty `task` string");
@@ -183,15 +233,16 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
     .join("\n\n")
     .trim();
 
-  let findings = rebuilt || raw;
-
-  // The prompt asks for <=400 words; the code enforces a ceiling regardless of
-  // what comes back, because this text lands in the lead's context.
-  let truncated = false;
-  if (findings.length > MAX_FINDINGS_CHARS) {
-    findings = `${findings.slice(0, MAX_FINDINGS_CHARS)}\n\n[truncated]`;
-    truncated = true;
-  }
+  // Cap what reaches the lead's context -- but sacrifice PROSE, never citations.
+  //
+  // Truncating from the end destroyed the point of the exercise: EVIDENCE and
+  // SOURCES are the last sections, so a blunt slice handed the lead pages of
+  // claims with the supporting quotes and URLs cut off. Observed in a Phase 5
+  // run: 15.7KB of findings containing zero URLs, from subagents that had each
+  // retrieved 40-57 sources.
+  const capped = capFindings(parsed, rebuilt || raw);
+  const findings = capped.text;
+  const truncated = capped.truncated;
 
   // A turn still paused when the iteration cap hit produced partial research.
   // Flag it rather than handing it to the lead as if it were finished.

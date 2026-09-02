@@ -1,5 +1,5 @@
 // Offline unit test for the narration stripper. No API calls, no spend.
-import { finalText, parseSections } from "../src/subagent.js";
+import { capFindings, finalText, parseSections } from "../src/subagent.js";
 
 const REAL_SAMPLE = `Good. Now let me fetch a couple more August items for detail: the watermark change.I've hit the tool-use limit for this session.
 
@@ -118,4 +118,37 @@ ck(
       { type: "server_tool_use", name: "web_search" },
     ],
   }) === "only narration",
+);
+
+// Regression: truncation used to slice from the end, and EVIDENCE/SOURCES are
+// the last sections -- so the lead received pages of claims with the citations
+// cut off. Observed live: 15.7KB of findings containing zero URLs from
+// subagents that had each retrieved 40-57 sources.
+const EV = ['- "quote one" — https://a.example/1', '- "quote two" — https://b.example/2'].join("\n");
+const SRC = ["https://a.example/1", "https://b.example/2", "https://c.example/3"].join("\n");
+const bulky = { findings: "P".repeat(9000), evidence: EV, sources: SRC };
+const allUrls = (t) => ["a.example/1", "b.example/2", "c.example/3"].every((u) => t.includes(u));
+
+for (const limit of [2000, 1000, 400, 250, 120]) {
+  const out = capFindings(bulky, "", limit);
+  ck(`limit ${limit}: stays within the cap`, out.text.length <= limit);
+  ck(`limit ${limit}: every source URL survives`, allUrls(out.text));
+}
+
+ck(
+  "prose is sacrificed before evidence",
+  !capFindings(bulky, "", 2000).text.includes("P".repeat(9000)) &&
+    capFindings(bulky, "", 2000).text.includes("quote one"),
+);
+ck(
+  "evidence is sacrificed before sources",
+  !capFindings(bulky, "", 250).text.includes("quote one") && allUrls(capFindings(bulky, "", 250).text),
+);
+ck(
+  "output under the cap is untouched",
+  capFindings({ findings: "short", evidence: "", sources: "" }, "", 2000).truncated === false,
+);
+ck(
+  "unparsable output still gets capped",
+  capFindings({ findings: "", evidence: "", sources: "" }, "R".repeat(500), 100).text.length <= 120,
 );
