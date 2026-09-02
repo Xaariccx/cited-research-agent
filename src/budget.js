@@ -60,9 +60,10 @@ export function isOverBudget() {
  * Callers must catch this and still persist whatever partial results exist. An
  * aborted run that leaves nothing behind is worse than the overspend it avoided.
  */
-export function assertUnderBudget(context) {
+export function assertUnderBudget(context, { reserveUsd = 0 } = {}) {
   const spent = estimateCostUsd();
-  if (spent >= ceilingUsd) {
-    throw new BudgetExceededError(spent, ceilingUsd, context);
+  const effective = ceilingUsd - reserveUsd;
+  if (spent >= effective) {
+    throw new BudgetExceededError(spent, effective, context);
   }
 }

@@ -1,6 +1,7 @@
 import { client } from "./client.js";
 import {
   MAX_FETCHES,
+  LEAD_RESERVE_USD,
   MAX_FINDINGS_CHARS,
   MAX_SEARCHES,
   SUBAGENT_EFFORT,
@@ -161,7 +162,9 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
   // Checked BEFORE the request, so the ceiling stops new work rather than
   // interrupting work already paid for. Throws BudgetExceededError, which the
   // fan-out catches so partial findings still reach the lead.
-  assertUnderBudget(`subagent: ${focus}`);
+  // Reserve the lead's synthesis budget: research nobody can afford to write
+  // up is research wasted.
+  assertUnderBudget(`subagent: ${focus}`, { reserveUsd: LEAD_RESERVE_USD });
 
   const started = Date.now();
   const index = newSourceIndex();
@@ -186,6 +189,7 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
         { type: WEB_FETCH_TOOL_TYPE, name: "web_fetch", max_uses: MAX_FETCHES },
       ],
       max_iterations: SUBAGENT_MAX_ITERATIONS,
+      stream: true,
       messages: [{ role: "user", content: task }],
     },
     { signal: abort },
@@ -196,8 +200,16 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
   let resumes = 0;
 
   try {
-    for await (const message of runner) {
+    // Streaming, not because anyone reads the tokens, but because a subagent's
+    // request asks the server to run many tool iterations internally and can take
+    // minutes. A non-streaming request sits on an idle connection for that whole
+    // time, and an idle connection is the one most likely to stall: the observed
+    // failure was a request returning nothing at all after 600s while its
+    // concurrent neighbours completed normally. Streaming keeps bytes moving.
+    for await (const stream of runner) {
       iterations += 1;
+      // With stream: true the runner yields a STREAM, not a message.
+      const message = await stream.finalMessage();
       last = message;
       collectUsage(message.usage, "subagent");
       indexMessage(index, message);

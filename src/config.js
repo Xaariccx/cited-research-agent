@@ -72,7 +72,7 @@ export const MAX_SUBAGENTS = envInt("RA_MAX_SUBAGENTS", 4);
 // A hung request is the worst outcome available: it costs the full facet, the
 // wall-clock wait, and whatever was spent before the abort. Running narrower
 // trades wall time for work that actually completes.
-export const FANOUT_CONCURRENCY = envInt("RA_FANOUT_CONCURRENCY", 2);
+export const FANOUT_CONCURRENCY = envInt("RA_FANOUT_CONCURRENCY", 3);
 // Jittered delay between dispatches. Firing N identical requests simultaneously
 // invites a synchronized 429 burst, and retrying a burst just re-collides.
 export const DISPATCH_STAGGER_MS = 150;
@@ -99,6 +99,14 @@ export const VERIFY_QUOTES_IN_FANOUT = process.env.RA_SKIP_QUOTE_CHECK !== "1";
 // lead iterations. This is the layer that actually stops spending -- the lead's
 // task_budget is only a suggestion the model can see. Override with --budget.
 export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 2.0);
+
+// Held back from the fan-out so the lead can always afford to synthesize.
+//
+// Without this the subagents can spend the entire ceiling and the run stops
+// before write_report -- which is exactly what happened in Phase 5: the research
+// was bought and paid for, then thrown away for want of the synthesis step.
+// A run that gathers findings and writes nothing has wasted all of it.
+export const LEAD_RESERVE_USD = envFloat("RA_LEAD_RESERVE_USD", 0.4);
 // Soft, lead-only. Tells the model its ceiling so it wraps up gracefully instead
 // of being cut off mid-synthesis. Minimum 20,000; requires streaming.
 export const LEAD_TASK_BUDGET_TOKENS = 120000;
@@ -109,12 +117,12 @@ export const LEAD_TASK_BUDGET_TOKENS = 120000;
 // execution environment confuses the model.
 export const WEB_SEARCH_TOOL_TYPE = "web_search_20260209";
 export const WEB_FETCH_TOOL_TYPE = "web_fetch_20260209";
-export const MAX_SEARCHES = envInt("RA_MAX_SEARCHES", 8);
+export const MAX_SEARCHES = envInt("RA_MAX_SEARCHES", 4);
 // web_fetch can only retrieve URLs already present in the conversation, so it is
 // inert before the first search. This is the single largest cost driver in the
 // project -- raising it from 5 to 10 doubled per-subagent cost and quadrupled
 // wall time in Phase 1 testing. Change it with measurements, not intuition.
-export const MAX_FETCHES = envInt("RA_MAX_FETCHES", 6);
+export const MAX_FETCHES = envInt("RA_MAX_FETCHES", 3);
 
 // ── Client ───────────────────────────────────────────────────────────────────
 // The TypeScript/JS SDK takes `timeout` in MILLISECONDS (the Python SDK takes
