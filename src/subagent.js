@@ -29,8 +29,33 @@ import { collectUsage } from "./usage.js";
 // pushed it before resuming, and a second push corrupts the conversation. Count
 // resumes for observability; never act on them.
 
-function textOf(message) {
-  return (message?.content ?? [])
+// The model narrates BETWEEN tool calls, and each aside is its own text block.
+// Concatenating every text block therefore glues working commentary onto the
+// answer -- and worse, glues it to the "FINDINGS" heading mid-line, where the
+// line-anchored section regex cannot see it.
+//
+// The real answer is whatever the model wrote AFTER its last tool call, so take
+// only the trailing text blocks. Thinking blocks are ignored: they are never the
+// answer, and they do not interrupt a run of trailing text.
+export function finalText(message) {
+  const content = message?.content ?? [];
+  let lastToolIndex = -1;
+  for (let i = 0; i < content.length; i += 1) {
+    const { type } = content[i];
+    if (type !== "text" && type !== "thinking" && type !== "redacted_thinking") {
+      lastToolIndex = i;
+    }
+  }
+  const trailing = content
+    .slice(lastToolIndex + 1)
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("");
+
+  // If the model produced no text after its last tool call, fall back to every
+  // text block rather than returning nothing.
+  if (trailing.trim()) return trailing;
+  return content
     .filter((block) => block.type === "text")
     .map((block) => block.text)
     .join("");
@@ -129,7 +154,7 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
   }
 
   const stopReason = last?.stop_reason ?? null;
-  const raw = textOf(last).trim();
+  const raw = finalText(last).trim();
   const parsed = parseSections(raw);
 
   // What the lead actually receives: the sections, without the narration.

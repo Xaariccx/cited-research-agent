@@ -1,5 +1,5 @@
 // Offline unit test for the narration stripper. No API calls, no spend.
-import { parseSections } from "../src/subagent.js";
+import { finalText, parseSections } from "../src/subagent.js";
 
 const REAL_SAMPLE = `Good. Now let me fetch a couple more August items for detail: the watermark change.I've hit the tool-use limit for this session.
 
@@ -81,3 +81,41 @@ const ok =
   r.wellFormed === false;
 console.log(`  ${ok ? "PASS" : "FAIL"}  missing FINDINGS heading falls back to preamble, still flagged`);
 if (!ok) process.exitCode = 1;
+
+// Regression: the model narrates between tool calls, each aside its own text
+// block. Concatenating them all glued commentary onto the answer and hid the
+// FINDINGS heading mid-line. Only trailing text after the last tool call counts.
+const ck = (name, ok) => {
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}`);
+  if (!ok) process.exitCode = 1;
+};
+
+const interleaved = {
+  content: [
+    { type: "thinking", thinking: "planning" },
+    { type: "text", text: "Let me search for that." },
+    { type: "server_tool_use", name: "web_search" },
+    { type: "web_search_tool_result", content: [] },
+    { type: "text", text: "Good, now let me fetch the page." },
+    { type: "server_tool_use", name: "web_fetch" },
+    { type: "web_fetch_tool_result", content: {} },
+    { type: "text", text: "FINDINGS\nThe actual answer." },
+  ],
+};
+const extracted = finalText(interleaved);
+ck("keeps only the answer after the last tool call", extracted.startsWith("FINDINGS"));
+ck("drops interleaved narration", !extracted.includes("Let me search"));
+ck("heading survives on its own line", parseSections(extracted).wellFormed);
+ck(
+  "plain message with no tools is unaffected",
+  finalText({ content: [{ type: "text", text: "just an answer" }] }) === "just an answer",
+);
+ck(
+  "falls back to all text when nothing follows the last tool call",
+  finalText({
+    content: [
+      { type: "text", text: "only narration" },
+      { type: "server_tool_use", name: "web_search" },
+    ],
+  }) === "only narration",
+);
