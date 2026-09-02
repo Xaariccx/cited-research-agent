@@ -1,3 +1,11 @@
+> **SUPERSEDED - see `PLAN-v2.md`.**
+>
+> This was the first draft. It is kept for its implementation detail, but three
+> decisions in it were overridden: subagents now run `claude-sonnet-5` at medium
+> effort (not Opus 5 at low), there is a hard budget ceiling (`src/budget.js`),
+> and the build is staged in phases with the isolated subagent smoke test first.
+> Where the two disagree, `PLAN-v2.md` wins.
+
 # Multi-Agent Research Agent — Implementation Plan
 
 ## Context
