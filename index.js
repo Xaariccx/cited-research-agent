@@ -1,0 +1,68 @@
+#!/usr/bin/env node
+// Multi-agent research CLI.
+//
+//   node index.js "your research question"
+//   node index.js --budget 3.50 "your research question"
+import "./src/env.js";
+import path from "node:path";
+import { getCeilingUsd, setCeilingUsd } from "./src/budget.js";
+import { LEAD_MODEL, MAX_SUBAGENTS, SUBAGENT_MODEL } from "./src/config.js";
+import { runLead } from "./src/lead.js";
+import { estimateCostUsd, formatUsage } from "./src/usage.js";
+
+const argv = process.argv.slice(2);
+const parts = [];
+for (let i = 0; i < argv.length; i += 1) {
+  if (argv[i] === "--budget") {
+    const value = Number(argv[i + 1]);
+    if (!Number.isFinite(value) || value <= 0) {
+      console.error(`--budget needs a positive number, got: ${argv[i + 1] ?? "(nothing)"}`);
+      process.exit(1);
+    }
+    setCeilingUsd(value);
+    i += 1;
+  } else {
+    parts.push(argv[i]);
+  }
+}
+
+const question = parts.join(" ").trim();
+if (!question) {
+  console.error('Usage: node index.js [--budget USD] "your research question"');
+  process.exit(1);
+}
+
+console.log(`question   ${question}`);
+console.log(`lead       ${LEAD_MODEL}`);
+console.log(`subagents  ${SUBAGENT_MODEL} (up to ${MAX_SUBAGENTS})`);
+console.log(`ceiling    $${getCeilingUsd().toFixed(2)}`);
+console.log(`${"─".repeat(70)}\n`);
+
+const result = await runLead(question, {
+  onText: (text) => process.stdout.write(text),
+});
+
+console.log(`\n\n${"─".repeat(70)}`);
+console.log(`iterations ${result.iterations}${result.hitIterationCap ? " (hit cap)" : ""}`);
+console.log(`stop       ${result.stopReason}`);
+console.log(`elapsed    ${(result.elapsedMs / 1000).toFixed(1)}s`);
+
+if (result.wroteReport) {
+  for (const file of result.reports) {
+    console.log(`report     ${path.relative(process.cwd(), file)}`);
+  }
+} else {
+  // Worth shouting about: a run that talks about a report but never writes one
+  // looks successful in the transcript and leaves nothing behind.
+  console.log("report     NONE WRITTEN — the lead finished without calling write_report");
+}
+
+if (result.budgetStopped) {
+  console.log(`\nSTOPPED BY BUDGET: ${result.budgetError}`);
+  console.log("Any report above is based on partial research.");
+}
+
+console.log(`\n${formatUsage()}`);
+console.log(`ceiling $${getCeilingUsd().toFixed(2)} | spent ~$${estimateCostUsd().toFixed(4)}`);
+
+process.exitCode = result.wroteReport ? 0 : 1;

@@ -10,8 +10,16 @@ breadth scales with subagent count.
 
 ## Status
 
-Phases 0–2 complete. Phases 3–5 (fan-out, lead agent, end-to-end) are in
-`PLAN-v2.md`.
+Phases 0–4 complete; Phase 5 is the end-to-end run. See `PLAN-v2.md`.
+
+```bash
+node index.js "How is solid-state battery manufacturing scaling in 2026?"
+node index.js --budget 3.50 "..."
+```
+
+A lead agent (Opus 5) decomposes the question, fans out to parallel subagents
+(Sonnet 5) that research one facet each with web search, then synthesizes their
+findings into a cited Markdown report in `reports/`.
 
 A single subagent researches a question with web search and returns compressed,
 sourced findings. Two independent checks run on every result:
@@ -83,5 +91,7 @@ src/subagent.js one subagent: research a question, return sourced findings
 src/sources.js  which URLs were actually retrieved (citation provenance)
 src/quotes.js   does the quote really appear on the page (quote fidelity)
 src/limits.js   concurrency cap, jittered stagger, 429 narrowing
+src/lead.js     the lead agent: decompose, delegate, synthesize
+src/tools/      run_subagents (fan-out) and write_report
 scripts/        verification harnesses and offline test suites
 ```
