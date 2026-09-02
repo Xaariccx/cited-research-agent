@@ -8,9 +8,30 @@ import {
   LEAD_TASK_BUDGET_TOKENS,
 } from "./config.js";
 import { LEAD_SYSTEM } from "./prompts.js";
-import { createReportTool } from "./tools/report.js";
+import { createReportTool, writeSalvageReport } from "./tools/report.js";
 import { createResearchTool } from "./tools/research.js";
 import { collectUsage } from "./usage.js";
+
+// task_budget is advisory and optional. Set LEAD_TASK_BUDGET_TOKENS to 0 to drop
+// it (and its beta header) entirely -- the documented escape hatch if the beta is
+// ever rejected on the toolRunner path. See scripts/check-task-budget.js.
+const TASK_BUDGET_MINIMUM = 20000;
+const useTaskBudget = LEAD_TASK_BUDGET_TOKENS >= TASK_BUDGET_MINIMUM;
+if (LEAD_TASK_BUDGET_TOKENS > 0 && !useTaskBudget) {
+  console.error(
+    `[lead] LEAD_TASK_BUDGET_TOKENS is ${LEAD_TASK_BUDGET_TOKENS}, below the ` +
+      `${TASK_BUDGET_MINIMUM} minimum — running without a task budget.`,
+  );
+}
+
+/** Text blocks only. Thinking blocks are not ours to reproduce. */
+function textOf(message) {
+  return (message?.content ?? [])
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("")
+    .trim();
+}
 
 // The lead: decompose, delegate, synthesize, write.
 //
@@ -36,9 +57,11 @@ export async function runLead(question, { onText = () => {} } = {}) {
       // A ceiling the model can SEE, so it paces itself and wraps up rather than
       // being cut off mid-synthesis. Advisory only -- src/budget.js is what
       // actually stops spending.
-      task_budget: { type: "tokens", total: LEAD_TASK_BUDGET_TOKENS },
+      ...(useTaskBudget
+        ? { task_budget: { type: "tokens", total: LEAD_TASK_BUDGET_TOKENS } }
+        : {}),
     },
-    betas: ["task-budgets-2026-03-13"],
+    ...(useTaskBudget ? { betas: ["task-budgets-2026-03-13"] } : {}),
     tools: [research.tool, report.tool],
     max_iterations: LEAD_MAX_ITERATIONS,
     stream: true,
@@ -48,6 +71,7 @@ export async function runLead(question, { onText = () => {} } = {}) {
   let iterations = 0;
   let last = null;
   let budgetStop = null;
+  const leadTexts = [];
 
   for await (const stream of runner) {
     iterations += 1;
@@ -57,6 +81,11 @@ export async function runLead(question, { onText = () => {} } = {}) {
     const message = await stream.finalMessage();
     last = message;
     collectUsage(message.usage, "lead");
+
+    // Kept for the salvage path. The prose that matters may have been written an
+    // iteration before the run died, so collect every turn, not just the last.
+    const text = textOf(message);
+    if (text) leadTexts.push(text);
 
     // Checked between iterations, so the ceiling stops the NEXT request rather
     // than discarding a response already paid for.
@@ -70,6 +99,31 @@ export async function runLead(question, { onText = () => {} } = {}) {
   }
 
   const stopReason = last?.stop_reason ?? null;
+  const hitIterationCap = iterations >= LEAD_MAX_ITERATIONS;
+
+  // The lead may finish, hit the cap, or be stopped by the budget without ever
+  // calling write_report -- a run that talks about a report and leaves nothing on
+  // disk. Salvage the fan-out rather than losing what it cost to produce.
+  let salvagePath = null;
+  let salvageError = null;
+  if (report.written.length === 0) {
+    const reason = budgetStop
+      ? "stopped by the spend ceiling"
+      : hitIterationCap
+        ? `hit the ${LEAD_MAX_ITERATIONS}-iteration cap`
+        : `ended with stop_reason "${stopReason}" and no write_report call`;
+    try {
+      salvagePath = await writeSalvageReport({
+        question,
+        reason,
+        leadTexts,
+        fanoutTexts: research.runs.map((run) => run.text),
+      });
+    } catch (error) {
+      // Salvage is insurance. It must never be the thing that takes down a run.
+      salvageError = error?.message ?? String(error);
+    }
+  }
 
   return {
     question,
@@ -82,9 +136,12 @@ export async function runLead(question, { onText = () => {} } = {}) {
     // this is the record.
     fanouts: research.runs,
     wroteReport: report.written.length > 0,
+    // Written only when the lead failed to deliver. Raw findings, not a report.
+    salvagePath,
+    salvageError,
     budgetStopped: Boolean(budgetStop),
     budgetError: budgetStop?.message ?? null,
-    hitIterationCap: iterations >= LEAD_MAX_ITERATIONS,
+    hitIterationCap,
     elapsedMs: Date.now() - started,
   };
 }

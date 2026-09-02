@@ -70,6 +70,14 @@ if (result.wroteReport) {
   // Worth shouting about: a run that talks about a report but never writes one
   // looks successful in the transcript and leaves nothing behind.
   console.log("report     NONE WRITTEN — the lead finished without calling write_report");
+  if (result.salvagePath) {
+    console.log(`salvage    ${path.relative(process.cwd(), result.salvagePath)}`);
+    console.log("           Raw fan-out findings, not a synthesized report.");
+  } else if (result.salvageError) {
+    console.log(`salvage    FAILED — ${result.salvageError}`);
+  } else {
+    console.log("salvage    nothing to save — no findings and no lead output");
+  }
 }
 
 if (result.budgetStopped) {

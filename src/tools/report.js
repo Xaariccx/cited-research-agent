@@ -57,6 +57,64 @@ export async function writeReport(title, markdown) {
 }
 
 /**
+ * Last resort when the lead never calls write_report -- it hit the iteration cap,
+ * was stopped by the budget, or simply ended its turn talking about a report it
+ * never wrote.
+ *
+ * The fan-out is where nearly all the money goes, so losing those findings
+ * because synthesis failed is the worst outcome available. This writes the raw
+ * material instead: what the lead was handed, and whatever it managed to say.
+ *
+ * Returns the path written, or null when there was genuinely nothing to save --
+ * a file claiming to be a salvage of nothing is worse than no file.
+ */
+export async function writeSalvageReport({ question, reason, leadTexts = [], fanoutTexts = [] }) {
+  const findings = fanoutTexts.filter((text) => text?.trim());
+  const prose = leadTexts.filter((text) => text?.trim());
+  if (findings.length === 0 && prose.length === 0) return null;
+
+  const body = [
+    `# Salvaged research — ${question}`,
+    "",
+    "> **This is not a finished report.** The lead agent ended without calling",
+    "> `write_report`, so this file is the raw material the run produced rather",
+    "> than a synthesis of it. Nothing below has been cross-checked between",
+    "> facets, and claims may be contradictory, incomplete, or unsupported.",
+    "",
+    `- Reason: ${reason}`,
+    `- Written: ${new Date().toISOString()}`,
+    "",
+  ];
+
+  if (findings.length > 0) {
+    body.push(
+      "## Fan-out findings",
+      "",
+      "Verbatim, exactly as the lead received them — including any quote-check",
+      "and unverified-URL warnings the fan-out attached.",
+      "",
+      findings.join("\n\n---\n\n"),
+      "",
+    );
+  } else {
+    body.push("## Fan-out findings", "", "_None — no fan-out completed._", "");
+  }
+
+  if (prose.length > 0) {
+    body.push(
+      "## Lead agent output",
+      "",
+      "Unsynthesized, and possibly cut off mid-thought.",
+      "",
+      prose.join("\n\n---\n\n"),
+      "",
+    );
+  }
+
+  return writeReport(`salvage ${question}`, body.join("\n"));
+}
+
+/**
  * Built per run so the caller can learn what was written. The lead's own reply
  * is not a reliable record -- it may claim a path it never produced.
  */

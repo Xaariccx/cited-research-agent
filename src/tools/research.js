@@ -151,7 +151,13 @@ export function createResearchTool() {
     run: async ({ tasks }) => {
       const limiter = createLimiter();
       const out = await runResearchFanout(tasks, { limiter });
+      const text = formatFanout(out);
       runs.push({
+        // Exactly what the lead was handed. Kept so a run that never reaches
+        // write_report can still be salvaged to disk -- the findings are the
+        // expensive part, and the lead's failure to synthesize them is no
+        // reason to throw them away.
+        text,
         facets: out.settled.map((s) => ({
           focus: s.focus,
           ok: s.ok,
@@ -165,7 +171,7 @@ export function createResearchTool() {
         limiter: limiter.stats(),
         elapsedMs: out.elapsedMs,
       });
-      return formatFanout(out);
+      return text;
     },
   });
 

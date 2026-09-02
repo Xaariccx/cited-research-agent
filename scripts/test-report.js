@@ -2,7 +2,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { REPORTS_DIR } from "../src/paths.js";
-import { createReportTool, reportPath, slugify, writeReport } from "../src/tools/report.js";
+import {
+  createReportTool,
+  reportPath,
+  slugify,
+  writeReport,
+  writeSalvageReport,
+} from "../src/tools/report.js";
 
 let failed = 0;
 const check = (name, ok, detail = "") => {
@@ -60,6 +66,47 @@ check("cleaned up test artifacts", !(await fs.access(first).then(() => true, () 
   check("separate runs have separate records", second.written.length === 0);
 
   await fs.rm(written[0], { force: true });
+}
+
+// --- salvage: what gets written when the lead never calls write_report ---
+{
+  const question = `__salvage ${Date.now()}`;
+
+  const nothing = await writeSalvageReport({
+    question,
+    reason: "hit the cap",
+    leadTexts: ["", "   "],
+    fanoutTexts: [],
+  });
+  check("nothing to salvage writes no file", nothing === null);
+
+  const saved = await writeSalvageReport({
+    question,
+    reason: "hit the 12-iteration cap",
+    leadTexts: ["Partial synthesis, cut off mid-"],
+    fanoutTexts: ["## Subagent 1 — supply\nFindings with a source.\nhttps://example.com/a"],
+  });
+  check("salvage writes a file", Boolean(saved));
+
+  const body = await fs.readFile(saved, "utf8");
+  check("filename marks it as a salvage", path.basename(saved).startsWith("salvage-"));
+  check("body says it is not a finished report", body.includes("not a finished report"));
+  check("body records why the lead failed", body.includes("hit the 12-iteration cap"));
+  // The whole point: the expensive part of the run survives.
+  check("fan-out findings are preserved verbatim", body.includes("https://example.com/a"));
+  check("lead prose is preserved", body.includes("Partial synthesis"));
+
+  await fs.rm(saved, { force: true });
+
+  // Findings alone are worth saving even when the lead produced no prose at all.
+  const findingsOnly = await writeSalvageReport({
+    question,
+    reason: "stopped by the spend ceiling",
+    leadTexts: [],
+    fanoutTexts: ["## Subagent 1 — supply\nFindings."],
+  });
+  check("findings alone still salvage", Boolean(findingsOnly));
+  await fs.rm(findingsOnly, { force: true });
 }
 
 console.log(failed === 0 ? "\nall report tests passed" : `\n${failed} failed`);

@@ -8,6 +8,7 @@
     "start": "node index.js",
     "test": "node scripts/test-all.js",
     "check": "node scripts/check-connectivity.js",
+    "check-task-budget": "node scripts/check-task-budget.js",
     "smoke": "node scripts/smoke-subagent.js",
     "verify-quotes": "node scripts/verify-quotes.js",
     "smoke-fanout": "node scripts/smoke-fanout.js"

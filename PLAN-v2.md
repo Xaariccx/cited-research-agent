@@ -216,8 +216,12 @@ betas: ["task-budgets-2026-03-13"],
 
 Minimum 20,000 tokens, requires streaming (the lead streams anyway). This is a *suggestion the
 model can see*, not an enforced cap — it complements the hard ceiling, it does not replace it.
-Verify the beta flag is accepted on the `toolRunner` path; if not, drop it and rely on the
-hard ceiling alone.
+
+**Verified accepted** on the `toolRunner` path — `scripts/check-task-budget.js` probes the
+lead's exact request shape with a no-op tool (~$0.005) and returned `ACCEPTED`, `stop_reason:
+end_turn`, on SDK 0.123.0. Re-run it after any SDK upgrade; betas move. If it ever starts
+returning `REJECTED`, set `LEAD_TASK_BUDGET_TOKENS = 0` and `lead.js` omits both the
+`task_budget` and the beta header.
 
 ### Prompt-cache pre-warm — DROPPED
 
@@ -279,6 +283,15 @@ for await (const stream of runner) {
 ```
 
 `max_iterations` ~12 as a backstop. Print a usage/cost line at the end.
+
+**Salvage when the lead never writes.** The lead can hit the iteration cap, be stopped by the
+budget, or simply end its turn describing a report it never wrote — a run that looks fine in the
+transcript and leaves nothing on disk. The fan-out is where nearly all the money goes, so
+`runLead` writes `reports/salvage-<slug>-<date>.md` in that case: the fan-out findings verbatim
+as the lead received them, plus whatever prose the lead produced, under a header saying it is raw
+material rather than a synthesis. `createResearchTool` retains the formatted fan-out text for
+this. The salvage write is wrapped so it can never take down a run, and the CLI still exits
+non-zero — a salvage is a degraded outcome, not a success.
 
 `write_report`: `{ title, markdown }` → slugify, write `reports/<slug>-<YYYY-MM-DD>.md`, return
 the path. The filename is model-generated — sanitize with `path.basename()` and confine the
