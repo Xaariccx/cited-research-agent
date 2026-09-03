@@ -71,6 +71,7 @@ fan-out${tag}  ${(run.elapsedMs / 1000).toFixed(1)}s | ${JSON.stringify(run.limi
       f.incomplete ? "INCOMPLETE" : null,
       f.truncated ? "TRUNCATED" : null,
       f.wellFormed === false ? "UNSTRUCTURED" : null,
+      f.nudged ? "NUDGED" : null,
       f.toolErrors?.length
         ? `TOOL-ERR(${summarizeToolErrors(f.toolErrors)})`
         : null,

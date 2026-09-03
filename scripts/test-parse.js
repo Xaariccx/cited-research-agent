@@ -1,5 +1,11 @@
 // Offline unit test for the narration stripper. No API calls, no spend.
-import { capFindings, finalText, parseSections, reconstructSources } from "../src/subagent.js";
+import {
+  capFindings,
+  finalText,
+  looksSurrendered,
+  parseSections,
+  reconstructSources,
+} from "../src/subagent.js";
 
 const REAL_SAMPLE = `Good. Now let me fetch a couple more August items for detail: the watermark change.I've hit the tool-use limit for this session.
 
@@ -182,4 +188,26 @@ const RETRIEVED = ["https://a.example/1", "https://b.example/2", "https://c.exam
   const bounded = reconstructSources("", many, 20);
   ck("a long list is bounded", bounded.sources.split("\n").filter((l) => l.startsWith("http")).length === 20);
   ck("and says how many were withheld", bounded.sources.includes("20 of 70 retrieved URLs"));
+}
+
+// --- surrender detection: sources in hand, nothing verifiable to show ---
+{
+  ck(
+    "sources retrieved but zero quotes is surrender",
+    looksSurrendered({ retrievedCount: 45, quoteCount: 0, stopReason: "end_turn" }) === true,
+  );
+  ck(
+    "quotes present is not surrender",
+    looksSurrendered({ retrievedCount: 45, quoteCount: 6, stopReason: "end_turn" }) === false,
+  );
+  // Nothing retrieved is an honest empty result -- the one case the prompt says
+  // to report as nothing. Nudging it would ask for findings that do not exist.
+  ck(
+    "retrieving nothing is not surrender",
+    looksSurrendered({ retrievedCount: 0, quoteCount: 0, stopReason: "end_turn" }) === false,
+  );
+  ck(
+    "a refusal is never nudged",
+    looksSurrendered({ retrievedCount: 45, quoteCount: 0, stopReason: "refusal" }) === false,
+  );
 }

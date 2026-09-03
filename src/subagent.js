@@ -5,6 +5,7 @@ import {
   MAX_FINDINGS_CHARS,
   MAX_RECONSTRUCTED_SOURCES,
   MAX_SEARCHES,
+  NUDGE_SURRENDERED_SUBAGENTS,
   SUBAGENT_EFFORT,
   SUBAGENT_MAX_ITERATIONS,
   SUBAGENT_MAX_TOKENS,
@@ -15,6 +16,7 @@ import {
 } from "./config.js";
 import { assertUnderBudget } from "./budget.js";
 import { SUBAGENT_SYSTEM } from "./prompts.js";
+import { extractQuotedClaims } from "./quotes.js";
 import { indexMessage, newSourceIndex, unverifiedCitations } from "./sources.js";
 import { collectUsage } from "./usage.js";
 
@@ -188,6 +190,39 @@ export function reconstructSources(ownSources, retrieved, limit = MAX_RECONSTRUC
   };
 }
 
+/** stopReason / raw text / parsed sections, derived from one message. */
+function deriveAnswer(message) {
+  const stopReason = message?.stop_reason ?? null;
+  const raw = finalText(message).trim();
+  return { stopReason, raw, parsed: parseSections(raw) };
+}
+
+/**
+ * True when a subagent has the structural signature of surrender: it retrieved
+ * something, but produced no verifiable quote to show for it. Prompt wording
+ * alone brought this from 3/3 facets (run 1) to 1/4 (run 3), not to zero -- this
+ * is the check that catches whatever the prompt doesn't.
+ *
+ * Deliberately not a text-pattern match against phrases like "found nothing" or
+ * "blocked" -- a regex on the model's own narration is exactly the kind of check
+ * that breaks the next time the wording drifts. Zero quotes with sources in hand
+ * is a structural fact the SUBAGENT_SYSTEM format itself guarantees should not
+ * happen (every substantive claim requires one), so it needs no interpretation.
+ *
+ * A refusal is not surrender -- nudging a safety refusal wastes a turn asking
+ * the model to do the thing it just declined to do.
+ */
+export function looksSurrendered({ retrievedCount, quoteCount, stopReason }) {
+  return retrievedCount > 0 && quoteCount === 0 && stopReason !== "refusal";
+}
+
+const SURRENDER_NUDGE = (retrievedCount) =>
+  `You retrieved ${retrievedCount} source(s) this session, but the answer above reports ` +
+  `no findings or contains no verifiable evidence. If your search or fetch budget ran out, ` +
+  `that is expected and not a failure -- write FINDINGS, EVIDENCE and SOURCES now from what ` +
+  `you already retrieved. Do not call any more tools. Only say you found nothing if you ` +
+  `genuinely retrieved nothing.`;
+
 export async function runSubagent({ task, focus = task, signal } = {}) {
   if (!task || typeof task !== "string") {
     throw new TypeError("runSubagent requires a non-empty `task` string");
@@ -265,9 +300,63 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
     throw error;
   }
 
-  const stopReason = last?.stop_reason ?? null;
-  const raw = finalText(last).trim();
-  const parsed = parseSections(raw);
+  let { stopReason, raw, parsed } = deriveAnswer(last);
+  let nudged = false;
+
+  // One follow-up turn when the subagent has sources but nothing verifiable to
+  // show for them. The failed request(s) that led here are still in `last` --
+  // that history, and its cache entry, carries into this turn unchanged.
+  if (NUDGE_SURRENDERED_SUBAGENTS) {
+    const quoteCount = extractQuotedClaims(`${parsed.findings}\n${parsed.evidence}`).length;
+    if (looksSurrendered({ retrievedCount: index.retrieved.size, quoteCount, stopReason })) {
+      try {
+        const firstAnswer = last;
+        const nudgeRunner = client.beta.messages.toolRunner(
+          {
+            model: SUBAGENT_MODEL,
+            max_tokens: SUBAGENT_MAX_TOKENS,
+            system: [
+              { type: "text", text: SUBAGENT_SYSTEM, cache_control: { type: "ephemeral" } },
+            ],
+            thinking: { type: "adaptive" },
+            output_config: { effort: SUBAGENT_EFFORT },
+            tools: [
+              { type: WEB_SEARCH_TOOL_TYPE, name: "web_search", max_uses: MAX_SEARCHES },
+              { type: WEB_FETCH_TOOL_TYPE, name: "web_fetch", max_uses: MAX_FETCHES },
+            ],
+            max_iterations: 2,
+            stream: true,
+            messages: [
+              { role: "user", content: task },
+              { role: "assistant", content: firstAnswer.content },
+              { role: "user", content: SURRENDER_NUDGE(index.retrieved.size) },
+            ],
+          },
+          { signal: abort },
+        );
+
+        let nudgeLast = null;
+        for await (const stream of nudgeRunner) {
+          iterations += 1;
+          const message = await stream.finalMessage();
+          nudgeLast = message;
+          collectUsage(message.usage, "subagent");
+          indexMessage(index, message);
+          if (message.stop_reason === "pause_turn") resumes += 1;
+        }
+
+        if (nudgeLast) {
+          last = nudgeLast;
+          nudged = true;
+          ({ stopReason, raw, parsed } = deriveAnswer(last));
+        }
+      } catch {
+        // The nudge is a bonus, not a requirement. If it fails -- the shared
+        // deadline runs out, another cap is hit -- keep the first answer rather
+        // than losing the subagent to a second-order error.
+      }
+    }
+  }
 
   // capFindings protects the SOURCES section -- but only one the model actually
   // wrote. When generation is cut off mid-sentence the section never exists, so
@@ -320,6 +409,7 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
     iterations,
     resumes,
     truncated,
+    nudged,
     sourcesReconstructed,
     wellFormed: parsed.wellFormed,
     narrationChars: Math.max(0, raw.length - findings.length),

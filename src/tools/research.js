@@ -257,6 +257,9 @@ export function createResearchTool() {
           wellFormed: s.ok ? s.result.wellFormed : null,
           truncated: s.ok ? s.result.truncated : null,
           toolErrors: s.ok ? (s.result.toolErrors ?? []) : [],
+          // True when this facet looked like surrender -- sources retrieved, no
+          // quotes -- and got one follow-up turn to write them up instead.
+          nudged: s.ok ? Boolean(s.result.nudged) : false,
         })),
         limiter: limiter.stats(),
         elapsedMs: out.elapsedMs,

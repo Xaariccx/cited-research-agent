@@ -99,6 +99,15 @@ export const MAX_FINDINGS_CHARS = 8000;
 // prose it exists to support.
 export const MAX_RECONSTRUCTED_SOURCES = envInt("RA_MAX_RECONSTRUCTED_SOURCES", 20);
 
+// One extra turn, offered only when a subagent retrieved sources but produced
+// zero verifiable quotes -- the structural signature of "I got results, then
+// told the lead I found nothing." Prompt wording alone cut this from 3/3 facets
+// (run 1) to 1/4 (run 3), not to zero, so this is the backstop for whatever the
+// prompt does not catch. The search history and its cache entry are still live
+// in the conversation, so the nudge costs one more turn and a few cents, never a
+// second subagent.
+export const NUDGE_SURRENDERED_SUBAGENTS = process.env.RA_SKIP_NUDGE !== "1";
+
 // Quote fidelity runs over plain HTTP, so it costs nothing but a little wall
 // time. On by default: the lead's report is only as trustworthy as the quotes
 // underneath it, and a flagged bad quote is far cheaper than a published one.
@@ -124,8 +133,19 @@ export const VERIFY_QUOTES_IN_FANOUT = process.env.RA_SKIP_QUOTE_CHECK !== "1";
 //
 // Measured run 2: $2.13 for 3 facets. Four should land near $2.80, so $4.00 is
 // margin rather than a target. Re-derive both this and
-// ESTIMATED_SUBAGENT_COST_USD whenever the tool budget or lead effort changes.
-export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 4.0);
+// ESTIMATED_SUBAGENT_COST_USD whenever the tool budget or lead effort changes --
+// which is exactly what did NOT happen between commits: the tool budget was
+// restored from 4/3 back to 8/5, but ESTIMATED_SUBAGENT_COST_USD was set back
+// down to $0.70 with a comment that still says "at the current 4-search/3-fetch
+// budget." An estimate measured under a smaller tool budget UNDER-prices the
+// larger one currently in effect, and an estimate that drifts low is what
+// silently dropped the fourth facet before (a run reaching $3.09 against a
+// $3.00 ceiling). Recomputed for 8 search / 5 fetch, using the $0.85 measured
+// at 8/6 in Phase 1 (a same-order tool budget) and the $0.92 worst-case
+// pre-dispatch lead spend from run 2's comment above:
+//
+//   floor((C - 0.4 - 0.92) / 0.85) >= 4  =>  C >= 4.72
+export const BUDGET_CEILING_USD = envFloat("RA_BUDGET_USD", 5.0);
 
 // Held back from the fan-out so the lead can always afford to synthesize.
 //
@@ -141,17 +161,18 @@ export const LEAD_RESERVE_USD = envFloat("RA_LEAD_RESERVE_USD", 0.4);
 // passes it before any has spent a cent. That is exactly how a run reached
 // $3.09 against a $3.00 ceiling with a $0.40 reserve that never engaged.
 //
-// Measured, not guessed. At the current 4-search/3-fetch budget:
-//   run 2 (3 facets, all hit the search cap) .... $1.4299 / 3 = $0.48/facet
-//   earlier measurement, same tool budget ....... $0.67/facet
-//   old 8-search/6-fetch budget ................. $0.90/facet
+// Measured, not guessed -- and re-derived here for the tool budget actually in
+// effect (8 search / 5 fetch), not the 4/3 budget a prior commit measured
+// against before the cap was restored:
+//   Phase 1, 8 search / 6 fetch (same order, one more fetch) ... $0.90/facet
+//   run 2, 4 search / 3 fetch, all hit the search cap ........... $0.48/facet
 //
-// 0.70 sits above the worst observation at this tool budget with margin. It had
-// drifted to 0.85 while the comment still claimed 0.67 -- and an estimate that
-// drifts HIGH is not free: it is what silently dropped the fourth facet in run 2,
-// so the value and the measurements behind it have to move together. Drifting
-// low is the other failure and re-creates the overshoot this exists to prevent.
-export const ESTIMATED_SUBAGENT_COST_USD = envFloat("RA_SUBAGENT_COST_USD", 0.7);
+// $0.85 sits just under the closer measurement, with the same margin logic as
+// before: an estimate that drifts LOW re-creates the $3.09-against-$3.00
+// overshoot this exists to prevent; drifting high only under-uses the ceiling.
+// Whichever way it moves, it must move with BUDGET_CEILING_USD above -- they
+// are solved together, not independently.
+export const ESTIMATED_SUBAGENT_COST_USD = envFloat("RA_SUBAGENT_COST_USD", 0.85);
 
 // How many unlocatable quotes to name for the lead per facet. A count alone is
 // not actionable -- told "3 of 14 were not found" without being told which, the

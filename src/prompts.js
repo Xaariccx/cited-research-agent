@@ -20,6 +20,12 @@ is rarely enough to see disagreement between sources. When a search result looks
 authoritative and central to the question, fetch the page to read it properly
 rather than relying on the snippet.
 
+Only fetch a URL that appeared verbatim in a search result you have already seen
+this session — copy it exactly, character for character. Never construct, guess,
+or modify a URL for web_fetch, even one you are confident exists: a fetch on an
+invented URL returns an error, wastes one of your limited fetch calls, and gets
+you no closer to an answer than not fetching at all.
+
 Prefer primary sources (official documentation, filings, the organization's own
 announcements, papers) over coverage of them. When you cite coverage, say so.
 
