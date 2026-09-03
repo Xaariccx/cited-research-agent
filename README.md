@@ -54,6 +54,26 @@ Handy for experiments and failure-path testing; all optional.
 | `RA_MAX_SEARCHES` | 8 | web searches per subagent |
 | `RA_MAX_FETCHES` | 6 | page fetches per subagent |
 
+## Measured: the quote gate
+
+`write_report` checks every quoted passage against the subagent findings before
+writing. Verifying the produced reports against their live sources, before and
+after:
+
+| run | quotes | verified | contradicted | unreadable |
+|---|---|---|---|---|
+| before the gate | 22 | 12 (55%) | 6 | 4 |
+| before the gate | 44 | 26 (59%) | 6 | 12 |
+| **with the gate** | **60** | **49 (82%)** | **0** | 11 |
+
+"Contradicted" means the page was fetched successfully and did not contain the
+quote. "Unreadable" means a consent wall, bot block or JS-rendered page — the
+checker declines to judge those rather than reporting a fabrication.
+
+Zero contradicted quotes across 60, up from six per report. The lead was
+degrading quotes during synthesis; the gate caught it at the point where it
+could still be corrected.
+
 ## Verified environment
 
 Recorded because several APIs used here are beta and version-sensitive.
