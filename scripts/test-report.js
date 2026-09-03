@@ -32,7 +32,7 @@ for (const nasty of ["../../etc/passwd", "..\..\windows\system32", "/absolute/pa
 }
 check(
   "filename carries an ISO date",
-  /\d{4}-\d{2}-\d{2}\.md$/.test(reportPath("Some Title")),
+  /\d{4}-\d{2}-\d{2}\.html$/.test(reportPath("Some Title")),
   path.basename(reportPath("Some Title")),
 );
 
@@ -40,9 +40,9 @@ check(
 const title = `__test report ${Date.now()}`;
 const first = await writeReport(title, "# One");
 const second = await writeReport(title, "# Two");
-check("writes the file", (await fs.readFile(first, "utf8")).startsWith("# One"));
+check("writes the file as HTML", (await fs.readFile(first, "utf8")).startsWith("<!doctype html>"));
 check("a second report the same day does not clobber the first", first !== second);
-check("second file has its own content", (await fs.readFile(second, "utf8")).startsWith("# Two"));
+check("second file has its own content", (await fs.readFile(second, "utf8")).includes("Two"));
 check("trailing newline is ensured", (await fs.readFile(first, "utf8")).endsWith("\n"));
 
 await fs.rm(first, { force: true });
@@ -57,7 +57,7 @@ check("cleaned up test artifacts", !(await fs.access(first).then(() => true, () 
   check("nothing recorded before use", written.length === 0);
 
   const msg = await tool.run({ title: `__factory ${Date.now()}`, markdown: "# Body" });
-  check("run() reports the path back to the model", msg.includes(".md"));
+  check("run() reports the path back to the model", msg.includes(".html"));
   check("write is recorded for the caller", written.length === 1);
   check("recorded path is a real file", await fs.access(written[0]).then(() => true, () => false));
 
@@ -90,6 +90,7 @@ check("cleaned up test artifacts", !(await fs.access(first).then(() => true, () 
 
   const body = await fs.readFile(saved, "utf8");
   check("filename marks it as a salvage", path.basename(saved).startsWith("salvage-"));
+  check("salvage is HTML too", (await fs.readFile(saved, "utf8")).startsWith("<!doctype html>"));
   check("body says it is not a finished report", body.includes("not a finished report"));
   check("body records why the lead failed", body.includes("hit the 12-iteration cap"));
   // The whole point: the expensive part of the run survives.

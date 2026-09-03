@@ -3,6 +3,7 @@ import path from "node:path";
 import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import { REPORTS_DIR } from "../paths.js";
 import { unsupportedQuotes } from "../quotes.js";
+import { renderReportHtml } from "../render.js";
 
 // The lead's only way to produce a durable artifact.
 //
@@ -25,7 +26,7 @@ export function reportPath(title, { date = new Date(), suffix = 0 } = {}) {
   const tail = suffix > 0 ? `-${suffix}` : "";
   // basename() after slugify is belt-and-braces: slugify already strips "/" and
   // ".." into hyphens, but a filename is not the place to rely on one defence.
-  const file = path.basename(`${slugify(title)}-${stamp}${tail}.md`);
+  const file = path.basename(`${slugify(title)}-${stamp}${tail}.html`);
 
   const dir = path.resolve(REPORTS_DIR);
   const full = path.resolve(dir, file);
@@ -53,7 +54,9 @@ export async function writeReport(title, markdown) {
     target = reportPath(title, { suffix });
   }
 
-  await fs.writeFile(target, markdown.endsWith("\n") ? markdown : `${markdown}\n`, "utf8");
+  // Markdown in, HTML out. The lead writes Markdown because it writes it well;
+  // the deliverable is a standalone document someone can open, print or mail.
+  await fs.writeFile(target, renderReportHtml(markdown, { title }), "utf8");
   return target;
 }
 
