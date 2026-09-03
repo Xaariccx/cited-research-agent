@@ -142,3 +142,92 @@ process.exitCode = failed === 0 ? 0 : 1;
   check("a nonsensical estimate does not block the run",
     affordableFacets(4, { ...opts(0, 3), perSubagentUsd: 0 }) === 4);
 }
+
+// --- zero-source stall retry ---
+//
+// The stall that cost a facet in three of four full runs. Retried only when it
+// retrieved nothing: that is the case where a second attempt is nearly free.
+{
+  const stall = (retrievedCount) => {
+    const e = new Error("Subagent timed out after 600s (SUBAGENT_TIMEOUT_MS).");
+    e.timedOut = true;
+    e.iterations = 1;
+    e.retrievedCount = retrievedCount;
+    return e;
+  };
+  const ok = (focus) => ({
+    focus,
+    findings: `FINDINGS\n${focus} findings.`,
+    sources: ["https://example.com/a"],
+    incomplete: false,
+    truncated: false,
+    wellFormed: true,
+    stopReason: "end_turn",
+    toolErrors: [],
+    unverifiedCitations: [],
+    elapsedMs: 10,
+  });
+
+  const tasks = [
+    { task: "a", focus: "Alpha" },
+    { task: "b", focus: "Beta" },
+  ];
+
+  // Alpha stalls once with zero sources, then succeeds on the retry.
+  let alphaCalls = 0;
+  let out = await runResearchFanout(tasks, {
+    verify: false,
+    limiter: createLimiter({ concurrency: 2, staggerMs: 1 }),
+    runner: async ({ focus }) => {
+      if (focus !== "Alpha") return ok(focus);
+      alphaCalls += 1;
+      if (alphaCalls === 1) throw stall(0);
+      return ok(focus);
+    },
+  });
+  let alpha = out.settled.find((s) => s.focus === "Alpha");
+  check("a zero-source stall is retried", alphaCalls === 2);
+  check("the retry's findings replace the failure", alpha.ok === true);
+  check("the recovered facet is marked retried", alpha.retried === true);
+  check("the other facet is untouched", out.settled.find((s) => s.focus === "Beta").ok === true);
+  check("order is preserved after retry", out.settled.map((s) => s.focus).join(",") === "Alpha,Beta");
+
+  // A stall holding sources is expensive to repeat and only partly lost.
+  let heldCalls = 0;
+  out = await runResearchFanout([{ task: "a", focus: "Alpha" }], {
+    verify: false,
+    limiter: createLimiter({ concurrency: 1, staggerMs: 1 }),
+    runner: async () => {
+      heldCalls += 1;
+      throw stall(42);
+    },
+  });
+  check("a stall holding sources is NOT retried", heldCalls === 1);
+
+  // A retry that fails again must not make the facet twice as missing.
+  let twiceCalls = 0;
+  out = await runResearchFanout([{ task: "a", focus: "Alpha" }], {
+    verify: false,
+    limiter: createLimiter({ concurrency: 1, staggerMs: 1 }),
+    runner: async () => {
+      twiceCalls += 1;
+      throw stall(0);
+    },
+  });
+  alpha = out.settled.find((s) => s.focus === "Alpha");
+  check("a failed retry is attempted exactly once", twiceCalls === 2);
+  check("a failed retry keeps one failure record", out.settled.length === 1 && alpha.ok === false);
+  check("a failed retry records why", Boolean(alpha.retryError));
+
+  // Ordinary failures are not stalls and must not be retried.
+  let plainCalls = 0;
+  out = await runResearchFanout([{ task: "a", focus: "Alpha" }], {
+    verify: false,
+    limiter: createLimiter({ concurrency: 1, staggerMs: 1 }),
+    runner: async () => {
+      plainCalls += 1;
+      throw new Error("HTTP 500");
+    },
+  });
+  check("a non-timeout failure is not retried", plainCalls === 1);
+}

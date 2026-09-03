@@ -68,6 +68,7 @@ fan-out${tag}  ${(run.elapsedMs / 1000).toFixed(1)}s | ${JSON.stringify(run.limi
     // while reporting itself blocked to the lead is the failure this line exists
     // to make visible.
     const flags = [
+      f.retried ? "RETRIED" : null,
       f.incomplete ? "INCOMPLETE" : null,
       f.truncated ? "TRUNCATED" : null,
       f.wellFormed === false ? "UNSTRUCTURED" : null,

@@ -108,6 +108,15 @@ export const MAX_RECONSTRUCTED_SOURCES = envInt("RA_MAX_RECONSTRUCTED_SOURCES", 
 // second subagent.
 export const NUDGE_SURRENDERED_SUBAGENTS = process.env.RA_SKIP_NUDGE !== "1";
 
+// Re-dispatch a facet that timed out having retrieved NOTHING. This stall has
+// cost a facet in three of four full runs -- run 4 lost the most-watched slice
+// of the question to it while $2.00 of the ceiling went unspent. A zero-source
+// abort produced no findings and almost no spend, so the retry costs wall time
+// and little else; the budget gate still applies. Facets that timed out holding
+// sources are NOT retried -- that work is expensive to repeat and only partly
+// lost. See retryStalled() in tools/research.js.
+export const RETRY_ZERO_SOURCE_TIMEOUTS = process.env.RA_SKIP_STALL_RETRY !== "1";
+
 // Quote fidelity runs over plain HTTP, so it costs nothing but a little wall
 // time. On by default: the lead's report is only as trustworthy as the quotes
 // underneath it, and a flagged bad quote is far cheaper than a published one.

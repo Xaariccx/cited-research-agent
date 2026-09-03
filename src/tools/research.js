@@ -1,10 +1,11 @@
 import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
-import { BudgetExceededError, getCeilingUsd } from "../budget.js";
+import { assertUnderBudget, BudgetExceededError, getCeilingUsd } from "../budget.js";
 import {
   ESTIMATED_SUBAGENT_COST_USD,
   LEAD_RESERVE_USD,
   MAX_LISTED_BAD_QUOTES,
   MAX_SUBAGENTS,
+  RETRY_ZERO_SOURCE_TIMEOUTS,
   VERIFY_QUOTES_IN_FANOUT,
 } from "../config.js";
 import { createLimiter } from "../limits.js";
@@ -129,6 +130,8 @@ export async function runResearchFanout(
             // Budget aborts are expected control flow, not crashes. Naming them
             // distinctly stops the lead reading a spend stop as a research gap.
             budgetStopped: error instanceof BudgetExceededError,
+            // Marks the one failure worth a second attempt -- see retryStalled().
+            zeroSourceTimeout: isZeroSourceTimeout(error),
             error: error?.message ?? String(error),
           };
         }
@@ -136,7 +139,75 @@ export async function runResearchFanout(
     ),
   );
 
-  return { settled: [...settled, ...dropped], elapsedMs: Date.now() - started, limiter };
+  const retried = await retryStalled(settled, { tasks, runner, verify, limiter });
+
+  return { settled: [...retried, ...dropped], elapsedMs: Date.now() - started, limiter };
+}
+
+/** A timeout that produced nothing: no findings, and near-zero spend to repeat. */
+export function isZeroSourceTimeout(error) {
+  return Boolean(error?.timedOut) && (error.retrievedCount ?? 0) === 0;
+}
+
+/**
+ * Re-dispatch facets that stalled without retrieving anything.
+ *
+ * This failure has now cost a facet in three of four full runs, and it is always
+ * the same shape: the request comes back once (or not at all) with zero sources
+ * indexed, then hangs until the clock kills it. The likeliest cause is a
+ * pause_turn resume that never returns, and nothing on this side can prevent it.
+ *
+ * What we can do is not accept it. The lost facet produced no findings and
+ * almost no spend, so a second attempt costs wall time and little else -- and in
+ * run 4 the facet lost this way was the single most-watched slice of the
+ * question, while $2.00 of the ceiling went unspent.
+ *
+ * Deliberately SERIAL and after the first wave: server-side web tools starve
+ * each other under concurrency, and this facet has already lost that fight once.
+ * Retrying it into the same traffic that stalled it would just reproduce the
+ * failure more expensively.
+ */
+async function retryStalled(settled, { tasks, runner, verify, limiter }) {
+  if (!RETRY_ZERO_SOURCE_TIMEOUTS) return settled;
+
+  const stalled = settled.filter((s) => !s.ok && s.zeroSourceTimeout);
+  if (stalled.length === 0) return settled;
+
+  const byIndex = new Map(settled.map((s) => [s.index, s]));
+
+  for (const s of stalled) {
+    const entry = tasks[s.index];
+    if (!entry) continue;
+
+    // The budget gate still applies: a retry is cheap, not free, and the reserve
+    // exists so the lead can always afford to write up whatever did survive.
+    try {
+      assertUnderBudget(`retry: ${s.focus}`, { reserveUsd: LEAD_RESERVE_USD });
+    } catch (error) {
+      if (!(error instanceof BudgetExceededError)) throw error;
+      console.error(`[fanout] RETRY SKIPPED ${label(s.index, s.focus)}: ${error.message}`);
+      break;
+    }
+
+    console.error(
+      `[fanout] RETRY ${label(s.index, s.focus)}: stalled with 0 sources, re-dispatching alone`,
+    );
+
+    try {
+      const result = await runner({ task: entry.task, focus: s.focus });
+      const quotes = verify ? await checkQuotes(result.findings) : null;
+      byIndex.set(s.index, { ok: true, index: s.index, focus: s.focus, result, quotes, retried: true });
+    } catch (error) {
+      console.error(
+        `[fanout] RETRY FAILED ${label(s.index, s.focus)}: ${error?.message ?? error}`,
+      );
+      // Keep the ORIGINAL failure record, annotated. A retry that also failed
+      // does not make the facet twice as missing.
+      byIndex.set(s.index, { ...s, retried: true, retryError: error?.message ?? String(error) });
+    }
+  }
+
+  return [...byIndex.values()].sort((a, b) => a.index - b.index);
 }
 
 /** Render the fan-out for the lead. This text is the lead's entire research input. */
@@ -257,6 +328,10 @@ export function createResearchTool() {
           wellFormed: s.ok ? s.result.wellFormed : null,
           truncated: s.ok ? s.result.truncated : null,
           toolErrors: s.ok ? (s.result.toolErrors ?? []) : [],
+          // A facet that only succeeded on the second attempt should not read as
+          // a clean first-pass success -- the stall it recovered from is the
+          // thing worth watching across runs.
+          retried: Boolean(s.retried),
           // True when this facet looked like surrender -- sources retrieved, no
           // quotes -- and got one follow-up turn to write them up instead.
           nudged: s.ok ? Boolean(s.result.nudged) : false,

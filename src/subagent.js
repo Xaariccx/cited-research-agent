@@ -290,12 +290,21 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
     // 4 facets this way and the reason was not recoverable from the output.
     if (timeout.aborted) {
       const seconds = Math.round(SUBAGENT_TIMEOUT_MS / 1000);
-      throw new Error(
+      const timedOut = new Error(
         `Subagent timed out after ${seconds}s (SUBAGENT_TIMEOUT_MS). ` +
           `It completed ${iterations} iteration(s) and retrieved ${index.retrieved.size} source(s) ` +
           `before being aborted. Raise RA_SUBAGENT_TIMEOUT_MS or narrow the facet.`,
         { cause: error },
       );
+      // Structured, because the fan-out has to tell two very different aborts
+      // apart. A subagent that retrieved nothing produced no findings and spent
+      // almost nothing, so re-dispatching it costs wall time and little else.
+      // One that timed out holding 60 sources is a different animal: expensive
+      // to repeat, and its loss is partial rather than total.
+      timedOut.timedOut = true;
+      timedOut.iterations = iterations;
+      timedOut.retrievedCount = index.retrieved.size;
+      throw timedOut;
     }
     throw error;
   }
