@@ -43,8 +43,12 @@ function textOf(message) {
 // pause_turn needs no handling here: the runner resumes it (see subagent.js).
 
 export async function runLead(question, { onText = () => {} } = {}) {
-  const report = createReportTool();
   const research = createResearchTool();
+  // The gate needs whatever the subagents returned. Declared before the report
+  // tool so write_report can check the draft's quotes against it.
+  const report = createReportTool({
+    getEvidence: () => research.runs.map((run) => run.text).join("\n\n"),
+  });
   const started = Date.now();
 
   const runner = client.beta.messages.toolRunner({
@@ -149,6 +153,9 @@ export async function runLead(question, { onText = () => {} } = {}) {
     // this is the record.
     fanouts: research.runs,
     wroteReport: report.written.length > 0,
+    // How many drafts the quote gate sent back. Non-zero means the lead was
+    // misquoting its own sources and had to be corrected.
+    quoteRejections: report.rejections.length,
     // Written only when the lead failed to deliver. Raw findings, not a report.
     salvagePath,
     salvageError,

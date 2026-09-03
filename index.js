@@ -104,6 +104,12 @@ if (result.wroteReport) {
   }
 }
 
+if (result.quoteRejections > 0) {
+  console.log(
+    `quotegate  ${result.quoteRejections} draft(s) rejected for quotes that did not match the findings`,
+  );
+}
+
 if (result.leadError) {
   // A failure the run could not proceed past. Say so in one line -- the stack
   // trace this replaced told the reader nothing they could act on.

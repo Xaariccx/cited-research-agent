@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import { REPORTS_DIR } from "../paths.js";
+import { unsupportedQuotes } from "../quotes.js";
 
 // The lead's only way to produce a durable artifact.
 //
@@ -117,16 +118,32 @@ export async function writeSalvageReport({ question, reason, leadTexts = [], fan
 /**
  * Built per run so the caller can learn what was written. The lead's own reply
  * is not a reliable record -- it may claim a path it never produced.
+ *
+ * `getEvidence` supplies everything the subagents returned. Quotes in the draft
+ * are checked against it before anything reaches disk: the lead's one obligation
+ * with a quote is to copy it unchanged, and measured across two real reports
+ * roughly one quote in five did not survive synthesis verbatim. The check is
+ * pure string containment in memory -- no network, no cost, milliseconds.
+ *
+ * A rejection returns the offending quotes so the lead can fix them and call
+ * again. After MAX_QUOTE_REJECTIONS it writes anyway with the bad quotes
+ * annotated: a lead that cannot satisfy the gate must not be able to spend the
+ * whole budget looping, and a flagged report beats no report.
  */
-export function createReportTool() {
+const MAX_QUOTE_REJECTIONS = 2;
+
+export function createReportTool({ getEvidence = () => "" } = {}) {
   const written = [];
+  const rejections = [];
 
   const tool = betaTool({
     name: "write_report",
     description:
       "Save the finished report to disk as Markdown. Call this exactly once, after you have " +
       "synthesized the subagent findings. This is the deliverable — a report that is only " +
-      "described in conversation has not been delivered.",
+      "described in conversation has not been delivered. Every quoted passage must be copied " +
+      "verbatim from the subagent findings; the tool checks this and will refuse to write if " +
+      "a quote does not match.",
     inputSchema: {
       type: "object",
       properties: {
@@ -145,11 +162,40 @@ export function createReportTool() {
       additionalProperties: false,
     },
     run: async ({ title, markdown }) => {
-      const target = await writeReport(title, markdown);
+      const evidence = getEvidence() ?? "";
+      const bad = evidence ? unsupportedQuotes(markdown, evidence) : [];
+
+      if (bad.length > 0 && rejections.length < MAX_QUOTE_REJECTIONS) {
+        rejections.push(bad);
+        const list = bad.map((q, i) => `${i + 1}. "${q}"`).join("\n");
+        return (
+          `NOT WRITTEN — ${bad.length} quoted passage(s) do not appear verbatim in the ` +
+          `subagent findings:\n\n${list}\n\n` +
+          `Each of these must either be corrected to match the findings exactly, character ` +
+          `for character, or removed along with the claim resting on it. Do not paraphrase ` +
+          `inside quotation marks. Fix them and call write_report again.`
+        );
+      }
+
+      let body = markdown;
+      if (bad.length > 0) {
+        // Gave the lead its chances; ship it, but never silently.
+        body =
+          `> **Quote check failed.** ${bad.length} quoted passage(s) below could not be ` +
+          `matched against the subagent findings after ${MAX_QUOTE_REJECTIONS} correction ` +
+          `attempts. Treat every quotation in this report as unverified:\n>\n` +
+          bad.map((q) => `> - "${q}"`).join("\n") +
+          `\n\n---\n\n${markdown}`;
+      }
+
+      const target = await writeReport(title, body);
       written.push(target);
-      return `Report written to ${path.relative(process.cwd(), target)} (${markdown.length} chars).`;
+      return (
+        `Report written to ${path.relative(process.cwd(), target)} (${body.length} chars).` +
+        (bad.length > 0 ? ` ${bad.length} unverified quote(s) were annotated in the file.` : "")
+      );
     },
   });
 
-  return { tool, written };
+  return { tool, written, rejections };
 }

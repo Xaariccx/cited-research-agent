@@ -199,3 +199,29 @@ export function summarize(results) {
     unreachable: count("unreachable"),
   };
 }
+
+/**
+ * Quotes the lead put in its draft, for checking against the evidence corpus.
+ * Straight or curly quotes; short fragments are skipped as too generic to be a
+ * meaningful citation.
+ */
+export function extractDraftQuotes(markdown, minLength = 25) {
+  const found = [];
+  for (const m of String(markdown ?? "").matchAll(/["“]([^"“”\[\]]+)["”]/g)) {
+    const q = m[1].trim();
+    if (q.length >= minLength) found.push(q);
+  }
+  return [...new Set(found)];
+}
+
+/**
+ * Quotes in the draft that do not appear verbatim in what the subagents
+ * returned. The lead's one job with a quote is to copy it; this is the check
+ * that it did. Pure string containment after normalization -- no network, no
+ * cost, and it runs in milliseconds.
+ */
+export function unsupportedQuotes(markdown, evidenceCorpus) {
+  const corpus = normalize(evidenceCorpus);
+  return extractDraftQuotes(markdown).filter((q) => !corpus.includes(normalize(q)));
+}
+
