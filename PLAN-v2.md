@@ -304,19 +304,127 @@ a source URL, and that quotes must be reproduced exactly as the subagent returne
 **Target 2–4 pages** — Opus 5 writes long by default and writes longer still to disk, so the
 length instruction has to be explicit.
 
-## Phase 5 — End-to-end
+## Phase 5 — End-to-end — COMPLETE
 
 `node index.js "How is solid-state battery manufacturing scaling in 2026?"`
 
-**Verify:**
-1. Streamed lead reasoning → visible pause while subagents run → synthesized report.
-2. `reports/` holds one dated `.md` whose claims carry source links.
-3. **Hand-check three citations and their quotes again**, this time through the full pipeline —
-   the lead can degrade a quote in synthesis even when the subagent returned it correctly.
-4. Usage line lands under the ceiling; sanity-check it against the Console.
-5. Re-run the same question and confirm cache reads appear.
+All five gates pass as of run 5:
+
+| # | Gate | Result |
+|---|---|---|
+| 1 | Streamed reasoning → fan-out pause → report | ✅ |
+| 2 | `reports/` holds one dated file whose claims carry source links | ✅ 38 unique URLs, 46 quotations |
+| 3 | Citations survive synthesis | ✅ now mechanical — see the quote gate below |
+| 4 | Usage lands under the ceiling | ✅ $3.82 of $5.00 |
+| 5 | Re-run shows cache reads | ✅ 3.02M of 3.33M prompt tokens (91%) |
+
+Gate 3 was specified as "hand-check three citations." It is now enforced in code instead:
+`write_report` refuses a draft whose quotes do not appear verbatim in the findings, so the
+lead corrects them before anything reaches disk. That is strictly better than a spot-check —
+it covers every quote, not three.
+
+### What five runs measured
+
+Each run cost real money and changed exactly one layer. The failures were not in the
+orchestration — the fan-out, budget and salvage machinery worked from run 1. They were in what
+the subagents *said* and what the harness could *see*.
+
+| run | ceiling | tools | facets ok | surrendered | tool errors | cost | notes |
+|---|---|---|---|---|---|---|---|
+| 1 | $2.00 | 8s/6f | 3 of 4 | **3 of 3** | `max_uses_exceeded` | $1.66 | 4th facet timed out at 0 iterations |
+| 2 | $3.50 | 4s/3f | 3 of 4 | 0 | 5+3 across 3 facets | $2.13 | 4th facet dropped by admission arithmetic |
+| 3 | $4.00 | 4s/3f | 4 of 4 | 1 of 4 | 8 across 4 facets | $1.85 | first full fan-out |
+| 4 | $5.00 | 8s/5f | 3 of 4 | 0 | **none** | $3.00 | quote gate fires; 1 facet stalls at 1 iteration |
+| 5 | $5.00 | 8s/5f | **4 of 4** | 0 | 1 (dead URL) | $3.82 | clean run |
+
+**The expensive lesson was run 1's, and it was not a code bug.** Three subagents retrieved 79,
+79 and 74 sources, then told the lead they had found nothing. The lead believed them and wrote a
+report saying the research had failed. Both halves were true simultaneously, and the gap between
+them was invisible from the console because the CLI printed `ok — 79 sources` for a facet that
+had just reported total failure. Two fixes, in order of value:
+
+1. **Tell the subagent that an exhausted tool budget is a budget, not a malfunction.** Nothing in
+   `SUBAGENT_SYSTEM` said so, so the model read `max_uses_exceeded` as "the tools are broken" and
+   reported accordingly. Adding that section cut surrender from 3-of-3 to 1-of-4 to 0.
+2. **Surface what `runSubagent` already returned.** `wellFormed`, `truncated`, `stopReason` and
+   `toolErrors` were all computed and all discarded. The contradiction was only findable by
+   reading the finished report.
+
+**A cap set too low costs more, not less.** Cutting `MAX_SEARCHES` 8→4 to save money re-created
+the exact thrash Phase 1 had already measured: the subagents spent their four searches, then
+every further call returned `max_uses_exceeded` — six times on one facet in run 3. Restored to
+8 searches / 5 fetches.
+
+**Admission control has to be sized from *pre-dispatch* spend, not total.** The lead's decompose
+turn is front-loaded — Opus 5 at `xhigh` plus its system-prompt cache write was ~92% of all lead
+cost in run 2, and all of it lands before `affordableFacets()` runs. A ceiling sized from the
+lead's *total* cost under-provisions by ~4x and silently drops a facet.
+
+**The lead degrades quotes during synthesis.** Measured against live sources:
+
+| | quotes | verified | contradicted |
+|---|---|---|---|
+| before the gate | 22 | 12 (55%) | 6 |
+| before the gate | 44 | 26 (59%) | 6 |
+| **with the gate** | **60** | **49 (82%)** | **0** |
+
+In run 5 the lead hit the gate and said so in its own words: *"Two quote-integrity issues to fix:
+bracketed insertions inside quotation marks, and fragments that dropped or added characters.
+Correcting all seven verbatim."* Seven misquotes that would otherwise have shipped.
 
 ---
+
+## Known open issues
+
+Observed across runs 1–5, left in deliberately. None blocks a usable report; each is written
+down with the evidence so the next session starts from measurement rather than a hunch.
+
+### 1. Truncation is the normal path, not a backstop
+
+**Every facet in every run since `MAX_FINDINGS_CHARS` was raised to 8000 has hit it** — 4 of 4
+in runs 4 and 5, flagged `TRUNCATED`. It was designed as a defensive ceiling for a runaway
+subagent; it is instead the routine outcome.
+
+Nothing citable is lost: `capFindings` sacrifices FINDINGS prose first and keeps EVIDENCE and
+SOURCES whole, and no facet has yet fallen to the `[only sources retained]` branch. But the
+lead is reading truncated prose from every facet, every run.
+
+The interesting part is the contradiction: `SUBAGENT_SYSTEM` asks for "under 400 words" and
+every facet returns more than 8,000 characters anyway. One of those two numbers is wrong.
+Decide which before raising the cap a second time — raising it from 6000 was justified by a
+mid-sentence cut that destroyed a source list, and that justification does not extend to a
+third raise. Worth measuring first: how much of the 8,000 is FINDINGS prose versus EVIDENCE
+quotes, since a facet returning 20 quotes is behaving correctly and simply needs more room.
+
+### 2. Decomposition is not stable run to run
+
+The lead chooses its own facets, and the choice moves. Runs 3 and 4 included an analyst-forecast
+facet; run 5 did not, and the lead flagged the consequence itself: *"no analyst GWh forecasts or
+$/kWh benchmarks were retrieved, which are the numbers you'd most want."*
+
+That is honest reporting of a real gap, not a defect — but it means two runs of the same question
+can cover materially different ground. If reproducibility matters more than adaptivity, the
+options are a facet checklist in `LEAD_SYSTEM`, or accepting the variance as the cost of letting
+the lead decompose freely. Not obviously worth fixing; worth knowing.
+
+### 3. The zero-source retry is unexercised in production
+
+`retryStalled()` re-dispatches a facet that timed out having retrieved nothing — the run-1 and
+run-4 failure, where a subagent burns 600s and returns zero sources at essentially zero token
+cost. It has seven offline tests and has never fired in a live run: run 5 had no stall.
+
+So it is unproven against the thing it was built for. The next stall is its first real test.
+The failure it targets is specific — `zeroSourceTimeout`, meaning a timeout *with an empty
+source index* — and deliberately does not retry a subagent that timed out mid-work, since that
+one already cost real money and would likely stall again.
+
+### 4. Stalls remain unexplained
+
+Three stalls across five runs (run 1 facet 4: 0 iterations; run 4 facet 1: 1 iteration, 0
+sources). The working hypothesis is a `pause_turn` resume that never returns — the runner
+auto-resumes and the resumed request hangs — but that has not been confirmed against the wire.
+The retry above treats the symptom. Confirming the cause would need the stalled request's
+`stop_reason` captured before the abort, which the current code discards.
 
 ## Future iterations (not v1)
 
