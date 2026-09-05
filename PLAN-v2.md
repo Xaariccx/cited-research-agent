@@ -426,6 +426,50 @@ auto-resumes and the resumed request hangs — but that has not been confirmed a
 The retry above treats the symptom. Confirming the cause would need the stalled request's
 `stop_reason` captured before the abort, which the current code discards.
 
+## Build note: two sessions, one working tree
+
+Most of this project was built by **two Claude Code conversations running against the same
+working directory at the same time** — one doing implementation, one doing plan review and the
+Phase 5 run analysis. That was not planned, and it is worth writing down because the failure
+mode is quiet.
+
+Git records snapshots at commit time. Between commits it is not watching, and it has no lock:
+two sessions editing `research-agent/` are two writers on one set of files with nothing
+coordinating them. The sequence that causes trouble is:
+
+```
+session A:  read prompts.js      -> now "knows" the contents
+session B:  write prompts.js     -> A's knowledge is silently stale
+session A:  write prompts.js     -> edit based on a version that no longer exists
+```
+
+Three things followed, in increasing order of how much they cost:
+
+1. **Edits that failed loudly.** An edit to `research.js` was rejected with "string not found"
+   because the other session had already rewritten that line. Annoying, but safe — the
+   collision announced itself.
+2. **Edits that succeeded against a half-known file.** Repeated warnings of the form "the edit
+   applied cleanly, but the file contains other changes not in your context." Nothing failed,
+   so nothing forced a re-read. This is the dangerous case.
+3. **The same bug fixed twice.** Both sessions read the same run output, reached the same
+   diagnosis, and independently wrote a "when your tool allowance runs out" section into
+   `SUBAGENT_SYSTEM`. Commit `8ec4cfb` exists only to merge the two near-identical sections
+   back into one — paid for twice, and the prompt was worse until someone noticed.
+
+There is also a bookkeeping casualty with no fix: `git add -A` from one session sweeps up
+whatever the other has half-finished. Several changes in this history are committed by the
+session that did not write them, and because both sessions share the same configured git
+identity and `Co-Authored-By` trailer, **the history cannot distinguish them.**
+
+**Recommendation: one session per working tree.** For a project this size, parallelism buys
+nothing — the remaining work is small and sequential.
+
+If two agents genuinely need to work at once, give each its own checkout (`EnterWorktree`, or
+`git worktree add`): same repository and shared history, separate files on disk, separate
+branches, merged deliberately at the end. A merge conflict is visible and resolved on purpose;
+a silent overwrite is neither. Commit trailers or per-session branch names are *not* a
+substitute — they fix attribution after the fact and do nothing about the collision itself.
+
 ## Future iterations (not v1)
 
 - **Crash recovery.** A ten-minute run that dies during synthesis loses all subagent work.
