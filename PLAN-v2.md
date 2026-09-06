@@ -428,10 +428,18 @@ The retry above treats the symptom. Confirming the cause would need the stalled 
 
 ## Build note: two sessions, one working tree
 
-Most of this project was built by **two Claude Code conversations running against the same
-working directory at the same time** — one doing implementation, one doing plan review and the
-Phase 5 run analysis. That was not planned, and it is worth writing down because the failure
-mode is quiet.
+This project was built by **three Claude Code conversations running against the same working
+directory**, overlapping in time — one scaffolding Phases 0–1, one carrying most of the
+implementation, one doing plan review and the Phase 5 run analysis. That was not planned, and it
+is worth writing down because the failure mode is quiet.
+
+It is worth writing down for a second reason too: **the count was wrong twice before it was
+right.** This note originally said "two," because two was the number visible from the sessions
+list — the third had its `cwd` set to the repo itself rather than the parent directory, so it did
+not appear alongside the others. It only surfaced from a full-text search across transcripts
+(`search_session_transcripts` for `runSubagent`, with `include_archived`). A fourth session read
+`PLAN.md` but never worked in the repo. If you cannot say with confidence how many agents have
+write access to a folder, that is itself the finding.
 
 Git records snapshots at commit time. Between commits it is not watching, and it has no lock:
 two sessions editing `research-agent/` are two writers on one set of files with nothing
@@ -442,6 +450,9 @@ session A:  read prompts.js      -> now "knows" the contents
 session B:  write prompts.js     -> A's knowledge is silently stale
 session A:  write prompts.js     -> edit based on a version that no longer exists
 ```
+
+With three writers rather than two, the window in which any session's picture of the tree is
+current gets correspondingly smaller.
 
 Three things followed, in increasing order of how much they cost:
 
