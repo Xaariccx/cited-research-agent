@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Multi-agent research CLI: a lead agent fans out to parallel web-search subagents and synthesizes their findings into a cited Markdown report.",
+  "description": "Multi-agent research CLI: a lead agent fans out to parallel web-search subagents and synthesizes their findings into a cited, standalone HTML report.",
   "scripts": {
     "start": "node index.js",
     "test": "node scripts/test-all.js",

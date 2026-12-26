@@ -5,7 +5,8 @@
 New greenfield project at `research-agent`. A command-line research
 agent that answers an open-ended question by **fanning out to parallel subagents**, each
 researching one facet with web search, then synthesizing their findings into a single cited
-Markdown report on disk.
+report on disk. (As built, the lead writes Markdown and `src/render.js` converts it to
+standalone HTML at write time — `reports/` holds `.html`, not `.md`.)
 
 The point is to *own the orchestration loop* — the architecture Anthropic uses for its own
 multi-agent research system: a lead agent that decomposes a question and delegates, and
@@ -36,7 +37,7 @@ search + web fetch, report written to disk. Opus 5 leads; Sonnet 5 does the suba
       │            ▼
       │     [findings] ──► back into lead's context (not raw results)
       │
-      └─ write_report(title, markdown) ──► ./reports/<slug>-<date>.md
+      └─ write_report(title, markdown) ──► ./reports/<slug>-<date>.html
 ```
 
 One `run_subagents` tool taking an array — not one tool per subagent. Parallel tool calls in
@@ -73,28 +74,39 @@ Thinking is on by default on both; set it explicitly anyway so intent is readabl
 
 ## Files
 
+As built (corrected against the tree on 2026-09-17 — the original plan listed two modules
+that were deliberately never built, and predated six that were added during the phases):
+
 ```
 research-agent/
-├── package.json          type: module; engines.node >=22; @anthropic-ai/sdk, dotenv
+├── package.json          type: module; engines.node >=22; @anthropic-ai/sdk, dotenv, marked
 ├── .env.example / .gitignore / README.md
-├── index.js              CLI entry: argv question → runLead()
+├── index.js              CLI entry: argv question + --budget → runLead()
 ├── reports/              generated output (gitignored, .gitkeep)
-├── scripts/
-│   └── smoke-subagent.js Phase 1 harness — runs one subagent, no lead
+├── scripts/              smoke-subagent, smoke-fanout, check-connectivity,
+│                         check-task-budget, verify-quotes, test-all + offline suites
 └── src/
     ├── config.js         models, effort, caps, budget ceiling, pricing table
-    ├── client.js         Anthropic client singleton
+    ├── client.js         Anthropic client singleton + privacy-proxy auto-detect
+    ├── env.js            .env loading + the empty-key trap
+    ├── paths.js          ESM-safe repo root
     ├── prompts.js        LEAD_SYSTEM, SUBAGENT_SYSTEM
-    ├── resume.js         pause_turn resume helper (lead + subagent)
-    ├── budget.js         usage accumulator + hard ceiling
-    ├── limits.js         concurrency semaphore + 429 backoff
-    ├── warm.js           prompt-cache pre-warm
-    ├── subagent.js       runSubagent({ task }) → { findings, excerpts, sources, usage }
+    ├── usage.js          per-model token/cost accumulator
+    ├── budget.js         hard spend ceiling
+    ├── limits.js         concurrency semaphore + jittered stagger + 429 narrowing
+    ├── sources.js        which URLs were actually retrieved (citation provenance)
+    ├── quotes.js         does the quote really appear on the page (quote fidelity)
+    ├── render.js         Markdown → standalone HTML (inline CSS, no network)
+    ├── subagent.js       runSubagent({ task }) → { findings, sources, usage, flags }
     ├── lead.js           runLead(question) — streaming toolRunner
     └── tools/
-        ├── research.js   run_subagents
-        └── report.js     write_report
+        ├── research.js   run_subagents (+ affordableFacets, retryStalled)
+        └── report.js     write_report (+ the quote gate)
 ```
+
+**`resume.js` and `warm.js` do not exist and were never built** — see "The `pause_turn` fix —
+SUPERSEDED BY MEASUREMENT" and "Prompt-cache pre-warm — DROPPED" below for why each was
+dropped on measurement.
 
 ---
 
@@ -293,9 +305,10 @@ material rather than a synthesis. `createResearchTool` retains the formatted fan
 this. The salvage write is wrapped so it can never take down a run, and the CLI still exits
 non-zero — a salvage is a degraded outcome, not a success.
 
-`write_report`: `{ title, markdown }` → slugify, write `reports/<slug>-<YYYY-MM-DD>.md`, return
-the path. The filename is model-generated — sanitize with `path.basename()` and confine the
-write to `reports/`.
+`write_report`: `{ title, markdown }` → slugify, write `reports/<slug>-<YYYY-MM-DD>.html`,
+return the path. The lead still authors Markdown; `src/render.js` converts it to standalone
+HTML (inline CSS, no webfonts, no scripts) on write. The filename is model-generated —
+sanitize with `path.basename()` and confine the write to `reports/`.
 
 `LEAD_SYSTEM`: decompose into 3–5 genuinely independent facets; call `run_subagents` **once**
 with all of them; never research directly, always delegate; synthesize and call `write_report`
@@ -389,12 +402,20 @@ Nothing citable is lost: `capFindings` sacrifices FINDINGS prose first and keeps
 SOURCES whole, and no facet has yet fallen to the `[only sources retained]` branch. But the
 lead is reading truncated prose from every facet, every run.
 
-The interesting part is the contradiction: `SUBAGENT_SYSTEM` asks for "under 400 words" and
-every facet returns more than 8,000 characters anyway. One of those two numbers is wrong.
-Decide which before raising the cap a second time — raising it from 6000 was justified by a
-mid-sentence cut that destroyed a source list, and that justification does not extend to a
-third raise. Worth measuring first: how much of the 8,000 is FINDINGS prose versus EVIDENCE
-quotes, since a facet returning 20 quotes is behaving correctly and simply needs more room.
+**Diagnosed 2026-09-18 — neither number is wrong, and the framing below was the error.**
+This was written as a contradiction: `SUBAGENT_SYSTEM` asks for "under 400 words" and every
+facet returns more than 8,000 characters anyway, so one of the two must be wrong. Reading the
+two together shows they never applied to the same text. `prompts.js:85` scopes "under 400
+words" to the **FINDINGS section only**, while `subagent.js:121-127` applies
+`MAX_FINDINGS_CHARS` to the **assembled FINDINGS + EVIDENCE + SOURCES** block. A fully
+compliant subagent — 400 words of prose, one verbatim excerpt per claim, plus every retrieved
+URL — clears 8,000 characters without violating a single instruction.
+
+So the defect is neither number: it is that the cap has **no per-section budget**. It trims a
+compliant response the same way it would trim a runaway one. Raising it a third time treats
+the symptom; the fix is either budgeting the sections separately (prose capped, evidence and
+sources given their own room) or capping prose alone and letting evidence run. Note this is now
+a static question about the code, not something needing another run to answer.
 
 ### 2. Decomposition is not stable run to run
 
@@ -423,8 +444,15 @@ one already cost real money and would likely stall again.
 Three stalls across five runs (run 1 facet 4: 0 iterations; run 4 facet 1: 1 iteration, 0
 sources). The working hypothesis is a `pause_turn` resume that never returns — the runner
 auto-resumes and the resumed request hangs — but that has not been confirmed against the wire.
-The retry above treats the symptom. Confirming the cause would need the stalled request's
-`stop_reason` captured before the abort, which the current code discards.
+The retry above treats the symptom.
+
+**Instrumented 2026-09-18.** Confirming the cause needed the stalled request's `stop_reason`
+captured before the abort, which the code discarded — `last` held the previous completed
+message and went unread. `subagent.js:308-312` now attaches `lastStopReason` and `resumes` to
+the timeout error alongside `iterations` and `retrievedCount`. Nothing to run and nothing to
+spend: the next stall that happens on its own will say whether it ended on `pause_turn` (the
+runner stopped resuming — a different bug with a different fix) or somewhere else entirely.
+This is upstream of issue 3, which cannot be exercised until a stall occurs anyway.
 
 ## Build note: two sessions, one working tree
 

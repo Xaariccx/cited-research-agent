@@ -304,6 +304,12 @@ export async function runSubagent({ task, focus = task, signal } = {}) {
       timedOut.timedOut = true;
       timedOut.iterations = iterations;
       timedOut.retrievedCount = index.retrieved.size;
+      // The last completed message's stop_reason, when there was one. A stall
+      // that ends on "pause_turn" means the runner stopped resuming rather than
+      // the model hanging — a different bug with a different fix, and otherwise
+      // indistinguishable from the outside once the abort erases the context.
+      timedOut.lastStopReason = last?.stop_reason ?? null;
+      timedOut.resumes = resumes;
       throw timedOut;
     }
     throw error;
